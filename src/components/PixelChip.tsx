@@ -1,0 +1,68 @@
+import React from 'react';
+import { Pressable, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
+import { PixelIcon } from '../theme/icons';
+import { PixelPalette } from '../theme/palettes';
+import { FONTS } from '../theme/typography';
+
+interface PixelChipProps {
+  palette: PixelPalette;
+  label: string;
+  active?: boolean;
+  icon?: string;
+  activeColor?: string;
+  onPress: () => void;
+  style?: StyleProp<ViewStyle>;
+}
+
+export function PixelChip({
+  palette,
+  label,
+  active = false,
+  icon,
+  activeColor,
+  onPress,
+  style,
+}: PixelChipProps) {
+  const bg = active ? (activeColor ?? palette.gold) : palette.surfaceAlt;
+  const border = active ? palette.borderStrong : palette.border;
+  const fg = active ? palette.textOnAccent : palette.text;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [
+        styles.chip,
+        {
+          backgroundColor: bg,
+          borderColor: border,
+          opacity: pressed ? 0.82 : 1,
+        },
+        style,
+      ]}
+    >
+      {icon ? <PixelIcon name={icon} size={14} color={fg} /> : null}
+      <Text style={[styles.text, { color: fg }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  chip: {
+    minHeight: 38,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderWidth: 2,
+    borderRadius: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  text: {
+    fontFamily: FONTS.pixel,
+    fontSize: 10.5,
+  },
+});

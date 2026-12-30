@@ -1,0 +1,112 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { NumpadKey } from '../domain/format';
+import { PixelIcon } from '../theme/icons';
+import { PixelPalette } from '../theme/palettes';
+import { FONTS } from '../theme/typography';
+
+interface PixelNumpadProps {
+  palette: PixelPalette;
+  onKey: (key: NumpadKey) => void;
+}
+
+const ROWS: NumpadKey[][] = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['000', '0', 'backspace'],
+];
+
+export function PixelNumpad({ palette, onKey }: PixelNumpadProps) {
+  return (
+    <View style={styles.grid}>
+      {ROWS.map((row, rowIndex) => (
+        <View key={rowIndex} style={styles.row}>
+          {row.map((key) => {
+            const isAlt = key === '000' || key === 'backspace';
+            return (
+              <Pressable
+                key={key}
+                onPress={() => onKey(key)}
+                onLongPress={key === 'backspace' ? () => onKey('clear') : undefined}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  key === 'backspace' ? 'Hapus satu angka, tekan tahan untuk hapus semua' : key
+                }
+                style={styles.keyOuter}
+              >
+                {({ pressed }) => (
+                  <>
+                    <View
+                      pointerEvents="none"
+                      style={[styles.keyShadow, { backgroundColor: palette.shadow }]}
+                    />
+                    <View
+                      style={[
+                        styles.keyFace,
+                        {
+                          backgroundColor: isAlt ? palette.keyAltBg : palette.keyBg,
+                          borderColor: palette.border,
+                          transform: pressed ? [{ translateX: 2 }, { translateY: 2 }] : undefined,
+                        },
+                      ]}
+                    >
+                      {key === 'backspace' ? (
+                        <PixelIcon name="backspace" size={20} color={palette.gold} />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.keyText,
+                            {
+                              color: isAlt ? palette.gold : palette.text,
+                              fontSize: key === '000' ? 14 : 18,
+                            },
+                          ]}
+                        >
+                          {key}
+                        </Text>
+                      )}
+                    </View>
+                  </>
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  grid: {
+    gap: 8,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  keyOuter: {
+    flex: 1,
+    position: 'relative',
+    paddingRight: 3,
+    paddingBottom: 3,
+  },
+  keyShadow: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    right: 0,
+    bottom: 0,
+  },
+  keyFace: {
+    minHeight: 50,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  keyText: {
+    fontFamily: FONTS.pixelBold,
+    fontVariant: ['tabular-nums'],
+  },
+});
