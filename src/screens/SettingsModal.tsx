@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
@@ -31,34 +33,69 @@ import {
 } from '../theme/icons';
 import { FONTS } from '../theme/typography';
 
+export type SettingsSectionTarget = 'top' | 'cycle';
+
 interface SettingsModalProps {
   visible: boolean;
+  initialSection?: SettingsSectionTarget;
   onClose: () => void;
 }
 
 const SWATCH_COLORS = ['#FFD166', '#4CC97A', '#63B3ED', '#E6485A', '#F472B6', '#FB923C', '#9C8EBA'];
 
-export function SettingsModal({ visible, onClose }: SettingsModalProps) {
-  const { palette, snapshot, walletBalances, repo, refresh, setDrilldown } = useAppStore();
+export function SettingsModal({ visible, initialSection = 'top', onClose }: SettingsModalProps) {
+  const { palette, snapshot, walletBalances, repo, refresh, setDrilldown, showPopup } = useAppStore();
   const { settings, wallets, categories, transactions } = snapshot;
+  const insets = useSafeAreaInsets();
+
+  const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [cycleSectionY, setCycleSectionY] = useState(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const [catTab, setCatTab] = useState<CategoryType>('expense');
   const [busyTransfer, setBusyTransfer] = useState(false);
 
-  // Wallet editor modal state
+  // In-modal overlay editors (avoids nested Android <Modal> bugs)
   const [walletFormOpen, setWalletFormOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
   const [wName, setWName] = useState('');
-  const [wInitialText, setWInitialText] = useState('0');
+  const [wInitialAbsText, setWInitialAbsText] = useState('0');
+  const [wInitialNegative, setWInitialNegative] = useState(false);
   const [wIcon, setWIcon] = useState('wallet');
   const [wColor, setWColor] = useState(SWATCH_COLORS[0]);
 
-  // Category editor modal state
   const [catFormOpen, setCatFormOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [cName, setCName] = useState('');
   const [cIcon, setCIcon] = useState('coffee');
   const [cColor, setCColor] = useState(SWATCH_COLORS[3]);
+
+  useEffect(() => {
+    if (!visible) {
+      setWalletFormOpen(false);
+      setCatFormOpen(false);
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEvent, (e) => setKeyboardHeight(e.endCoordinates?.height ?? 0));
+    const s2 = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible && initialSection === 'cycle' && cycleSectionY > 0) {
+      const t = setTimeout(() => {
+        mainScrollRef.current?.scrollTo({ y: Math.max(0, cycleSectionY - 12), animated: true });
+      }, 120);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [visible, initialSection, cycleSectionY]);
 
   const activeWallets = useMemo(() => wallets.filter((w) => !w.isArchived), [wallets]);
   const archivedWallets = useMemo(() => wallets.filter((w) => w.isArchived), [wallets]);
@@ -71,11 +108,32 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
     [categories, catTab],
   );
 
+  const parsedInitialBalance = useMemo(() => {
+    const clean = wInitialAbsText.replace(/[^\d]/g, '');
+    const mag = clean ? Math.trunc(Number(clean)) : 0;
+    return wInitialNegative && mag > 0 ? -mag : mag;
+  }, [wInitialAbsText, wInitialNegative]);
+
+  const handleRequestClose = () => {
+    if (walletFormOpen) {
+      Keyboard.dismiss();
+      setWalletFormOpen(false);
+      return;
+    }
+    if (catFormOpen) {
+      Keyboard.dismiss();
+      setCatFormOpen(false);
+      return;
+    }
+    onClose();
+  };
+
   // --- Wallet Handlers ---
   const openNewWallet = () => {
     setEditingWallet(null);
     setWName('');
-    setWInitialText('0');
+    setWInitialAbsText('0');
+    setWInitialNegative(false);
     setWIcon('wallet');
     setWColor(SWATCH_COLORS[0]);
     setWalletFormOpen(true);
@@ -84,7 +142,8 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
   const openEditWallet = (w: Wallet) => {
     setEditingWallet(w);
     setWName(w.name);
-    setWInitialText(String(w.initialBalance));
+    setWInitialAbsText(String(Math.abs(w.initialBalance)));
+    setWInitialNegative(w.initialBalance < 0);
     setWIcon(w.iconKey);
     setWColor(w.colorHex);
     setWalletFormOpen(true);
@@ -96,9 +155,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
       Alert.alert('Nama wajib diisi', 'Masukkan nama dompet (contoh: BCA, GoPay, Tunai).');
       return;
     }
-    const cleanNum = wInitialText.replace(/[^\d-]/g, '');
-    const initialBalance = cleanNum && cleanNum !== '-' ? Math.trunc(Number(cleanNum)) : 0;
-    if (!Number.isSafeInteger(initialBalance) || Math.abs(initialBalance) > MAX_AMOUNT_VALUE) {
+    if (!Number.isSafeInteger(parsedInitialBalance) || Math.abs(parsedInitialBalance) > MAX_AMOUNT_VALUE) {
       Alert.alert('Saldo awal tidak valid', 'Masukkan angka bulat maksimal 12 digit.');
       return;
     }
@@ -107,20 +164,26 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
       if (editingWallet) {
         repo.updateWallet(editingWallet.id, {
           name: trimmed,
-          initialBalance,
+          initialBalance: parsedInitialBalance,
           iconKey: wIcon,
           colorHex: wColor,
         });
       } else {
         repo.createWallet({
           name: trimmed,
-          initialBalance,
+          initialBalance: parsedInitialBalance,
           iconKey: wIcon,
           colorHex: wColor,
         });
       }
+      Keyboard.dismiss();
       setWalletFormOpen(false);
       refresh();
+      showPopup({
+        title: editingWallet ? 'DOMPET DIPERBARUI!' : 'DOMPET DITAMBAHKAN!',
+        message: `${trimmed} (Saldo awal: ${formatRupiah(parsedInitialBalance)})`,
+        tone: 'success',
+      });
     } catch (err) {
       Alert.alert('Gagal menyimpan dompet', err instanceof Error ? err.message : 'Terjadi kesalahan.');
     }
@@ -146,6 +209,11 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
           try {
             repo.archiveWallet(w.id);
             refresh();
+            showPopup({
+              title: 'DOMPET DIARSIPKAN',
+              message: `"${w.name}" disembunyikan dari layar Catat. Riwayat lama tetap aman.`,
+              tone: 'info',
+            });
           } catch (err) {
             Alert.alert('Gagal', err instanceof Error ? err.message : 'Terjadi kesalahan.');
           }
@@ -183,8 +251,14 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
       } else {
         repo.createCategory({ name: trimmed, type: catTab, iconKey: cIcon, colorHex: cColor });
       }
+      Keyboard.dismiss();
       setCatFormOpen(false);
       refresh();
+      showPopup({
+        title: editingCat ? 'KATEGORI DIPERBARUI!' : 'KATEGORI DITAMBAHKAN!',
+        message: `Kategori "${trimmed}" siap dipakai.`,
+        tone: 'success',
+      });
     } catch (err) {
       Alert.alert('Gagal menyimpan kategori', err instanceof Error ? err.message : 'Terjadi kesalahan.');
     }
@@ -207,6 +281,11 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
             try {
               repo.archiveCategory(c.id);
               refresh();
+              showPopup({
+                title: 'KATEGORI DIARSIPKAN',
+                message: `"${c.name}" disembunyikan dari layar Catat.`,
+                tone: 'info',
+              });
             } catch (err) {
               Alert.alert('Gagal', err instanceof Error ? err.message : 'Terjadi kesalahan.');
             }
@@ -269,7 +348,11 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                 repo.restoreBackupPayload(data);
                 setDrilldown(null);
                 refresh();
-                Alert.alert('Berhasil!', 'Data berhasil dipulihkan 100% dari backup.');
+                showPopup({
+                  title: 'BACKUP DIPULIHKAN!',
+                  message: `${data.wallets.length} dompet & ${data.transactions.length} transaksi berhasil dipulihkan.`,
+                  tone: 'success',
+                });
               } catch (restoreErr) {
                 Alert.alert(
                   'Restore dibatalkan',
@@ -312,14 +395,18 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
       <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]} edges={['top', 'bottom']}>
         <View style={[styles.topBar, { borderBottomColor: palette.border }]}>
           <Text style={[styles.topTitle, { color: palette.gold }]}>PENGATURAN</Text>
           <PixelButton palette={palette} label="TUTUP" icon="close" compact onPress={onClose} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView
+          ref={mainScrollRef}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* 1. KELOLA DOMPET */}
           <View style={styles.sectionHead}>
             <Text style={[styles.sectionTitle, { color: palette.gold }]}>KELOLA DOMPET</Text>
@@ -332,7 +419,10 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                 key={w.id}
                 style={[
                   styles.itemRow,
-                  idx < activeWallets.length - 1 && { borderBottomWidth: 2, borderBottomColor: palette.border },
+                  idx < activeWallets.length - 1 && {
+                    borderBottomWidth: 2,
+                    borderBottomColor: palette.border,
+                  },
                 ]}
               >
                 <View style={styles.itemLeft}>
@@ -340,16 +430,27 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.itemName, { color: palette.text }]}>{w.name}</Text>
                     <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-                      Saldo: {formatRupiah(walletBalances.get(w.id) ?? 0)} (Awal: {formatRupiah(w.initialBalance)})
+                      Saldo: {formatRupiah(walletBalances.get(w.id) ?? 0, { masked: settings.hideBalances })}{' '}
+                      (Awal: {formatRupiah(w.initialBalance, { masked: settings.hideBalances })})
                     </Text>
                   </View>
                 </View>
                 <View style={styles.itemActions}>
-                  <Pressable onPress={() => openEditWallet(w)} style={styles.iconAction}>
-                    <PixelIcon name="edit" size={16} color={palette.gold} />
+                  <Pressable
+                    onPress={() => openEditWallet(w)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit dompet ${w.name}`}
+                    style={styles.iconAction}
+                  >
+                    <PixelIcon name="edit" size={17} color={palette.gold} />
                   </Pressable>
-                  <Pressable onPress={() => requestArchiveWallet(w)} style={styles.iconAction}>
-                    <PixelIcon name="trash" size={16} color={palette.expense} />
+                  <Pressable
+                    onPress={() => requestArchiveWallet(w)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Arsipkan dompet ${w.name}`}
+                    style={styles.iconAction}
+                  >
+                    <PixelIcon name="archive" size={17} color={palette.textMuted} />
                   </Pressable>
                 </View>
               </View>
@@ -365,7 +466,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                   style={[styles.archivedRow, { backgroundColor: palette.inset, borderColor: palette.border }]}
                 >
                   <Text style={[styles.itemSub, { color: palette.textMuted, flex: 1 }]}>
-                    {w.name} ({formatRupiah(walletBalances.get(w.id) ?? 0)})
+                    {w.name} ({formatRupiah(walletBalances.get(w.id) ?? 0, { masked: settings.hideBalances })})
                   </Text>
                   <PixelChip
                     palette={palette}
@@ -373,6 +474,11 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     onPress={() => {
                       repo.unarchiveWallet(w.id);
                       refresh();
+                      showPopup({
+                        title: 'DOMPET AKTIF KEMBALI',
+                        message: `"${w.name}" kembali muncul di layar Catat.`,
+                        tone: 'success',
+                      });
                     }}
                   />
                 </View>
@@ -392,6 +498,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
               label="Pengeluaran"
               active={catTab === 'expense'}
               activeColor={palette.expense}
+              activeTextColor={palette.onExpense}
               onPress={() => setCatTab('expense')}
             />
             <PixelChip
@@ -399,6 +506,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
               label="Pemasukan"
               active={catTab === 'income'}
               activeColor={palette.income}
+              activeTextColor={palette.onIncome}
               onPress={() => setCatTab('income')}
             />
           </View>
@@ -409,7 +517,10 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                 key={c.id}
                 style={[
                   styles.itemRow,
-                  idx < activeCategories.length - 1 && { borderBottomWidth: 2, borderBottomColor: palette.border },
+                  idx < activeCategories.length - 1 && {
+                    borderBottomWidth: 2,
+                    borderBottomColor: palette.border,
+                  },
                 ]}
               >
                 <View style={styles.itemLeft}>
@@ -417,11 +528,21 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                   <Text style={[styles.itemName, { color: palette.text }]}>{c.name}</Text>
                 </View>
                 <View style={styles.itemActions}>
-                  <Pressable onPress={() => openEditCategory(c)} style={styles.iconAction}>
-                    <PixelIcon name="edit" size={16} color={palette.gold} />
+                  <Pressable
+                    onPress={() => openEditCategory(c)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit kategori ${c.name}`}
+                    style={styles.iconAction}
+                  >
+                    <PixelIcon name="edit" size={17} color={palette.gold} />
                   </Pressable>
-                  <Pressable onPress={() => requestArchiveCategory(c)} style={styles.iconAction}>
-                    <PixelIcon name="trash" size={16} color={palette.expense} />
+                  <Pressable
+                    onPress={() => requestArchiveCategory(c)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Arsipkan kategori ${c.name}`}
+                    style={styles.iconAction}
+                  >
+                    <PixelIcon name="archive" size={17} color={palette.textMuted} />
                   </Pressable>
                 </View>
               </View>
@@ -443,6 +564,11 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     onPress={() => {
                       repo.unarchiveCategory(c.id);
                       refresh();
+                      showPopup({
+                        title: 'KATEGORI AKTIF KEMBALI',
+                        message: `"${c.name}" kembali muncul di layar Catat.`,
+                        tone: 'success',
+                      });
                     }}
                   />
                 </View>
@@ -451,46 +577,50 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
           ) : null}
 
           {/* 3. TANGGAL MULAI SIKLUS */}
-          <Text style={[styles.sectionTitle, { color: palette.gold, marginTop: 6 }]}>
-            TANGGAL MULAI SIKLUS BULANAN
-          </Text>
-          <PixelBox palette={palette} contentStyle={styles.prefCard}>
-            <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-              Atur sesuai tanggal gajianmu (1–28). Ringkasan bulanan akan mengikuti periode ini.
+          <View onLayout={(e) => setCycleSectionY(e.nativeEvent.layout.y)}>
+            <Text style={[styles.sectionTitle, { color: palette.gold, marginTop: 6, marginBottom: 8 }]}>
+              TANGGAL MULAI SIKLUS BULANAN
             </Text>
-            <View style={styles.cycleStepper}>
-              <PixelButton
-                palette={palette}
-                label="-"
-                compact
-                onPress={() => setCycleDay(settings.cycleStartDay - 1)}
-              />
-              <Text style={[styles.cycleDayVal, { color: palette.gold }]}>
-                TGL {settings.cycleStartDay}
+            <PixelBox palette={palette} contentStyle={styles.prefCard}>
+              <Text style={[styles.itemSub, { color: palette.textMuted }]}>
+                Atur sesuai tanggal gajianmu (1–28). Ringkasan bulanan akan mengikuti periode ini.
               </Text>
-              <PixelButton
-                palette={palette}
-                label="+"
-                compact
-                onPress={() => setCycleDay(settings.cycleStartDay + 1)}
-              />
-            </View>
-            <View style={styles.inlineRow}>
-              {[1, 25, 28].map((d) => (
-                <PixelChip
-                  key={d}
+              <View style={styles.cycleStepper}>
+                <PixelButton
                   palette={palette}
-                  label={`Tgl ${d}`}
-                  active={settings.cycleStartDay === d}
-                  onPress={() => setCycleDay(d)}
+                  label="-"
+                  compact
+                  accessibilityLabel="Kurangi tanggal siklus"
+                  onPress={() => setCycleDay(settings.cycleStartDay - 1)}
                 />
-              ))}
-            </View>
-          </PixelBox>
+                <Text style={[styles.cycleDayVal, { color: palette.gold }]}>
+                  TGL {settings.cycleStartDay}
+                </Text>
+                <PixelButton
+                  palette={palette}
+                  label="+"
+                  compact
+                  accessibilityLabel="Tambah tanggal siklus"
+                  onPress={() => setCycleDay(settings.cycleStartDay + 1)}
+                />
+              </View>
+              <View style={styles.inlineRow}>
+                {[1, 25, 28].map((d) => (
+                  <PixelChip
+                    key={d}
+                    palette={palette}
+                    label={`Tgl ${d}`}
+                    active={settings.cycleStartDay === d}
+                    onPress={() => setCycleDay(d)}
+                  />
+                ))}
+              </View>
+            </PixelBox>
+          </View>
 
           {/* 4. TEMA & PENGALAMAN */}
           <Text style={[styles.sectionTitle, { color: palette.gold, marginTop: 6 }]}>
-            TEMA & PENGALAMAN
+            TEMA &amp; PENGALAMAN
           </Text>
           <PixelBox palette={palette} contentStyle={styles.prefCard}>
             <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>TEMA PIXEL</Text>
@@ -572,7 +702,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
 
           {/* 5. DATA & BACKUP OFFLINE */}
           <Text style={[styles.sectionTitle, { color: palette.gold, marginTop: 6 }]}>
-            DATA & BACKUP (100% OFFLINE)
+            DATA &amp; BACKUP (100% OFFLINE)
           </Text>
           <PixelBox palette={palette} contentStyle={styles.prefCard}>
             <Text style={[styles.itemSub, { color: palette.textMuted }]}>
@@ -580,7 +710,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
             </Text>
             <PixelButton
               palette={palette}
-              label="EXPORT BACKUP (JSON)"
+              label={busyTransfer ? 'MEMPROSES...' : 'EXPORT BACKUP (JSON)'}
               icon="download"
               backgroundColor={palette.gold}
               borderColor={palette.borderStrong}
@@ -590,33 +720,37 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
             />
             <PixelButton
               palette={palette}
-              label="RESTORE BACKUP (JSON)"
+              label={busyTransfer ? 'MEMPROSES...' : 'RESTORE BACKUP (JSON)'}
               icon="upload"
               disabled={busyTransfer}
               onPress={handleRestoreJson}
             />
             <PixelButton
               palette={palette}
-              label="EXPORT CSV (EXCEL/SHEETS)"
+              label={busyTransfer ? 'MEMPROSES...' : 'EXPORT CSV (EXCEL/SHEETS)'}
               icon="note"
               backgroundColor={palette.income}
               borderColor={palette.incomeBorder}
-              textColor="#FFFFFF"
+              textColor={palette.onIncome}
               disabled={busyTransfer}
               onPress={handleExportCsv}
             />
           </PixelBox>
         </ScrollView>
 
-        {/* Wallet Add/Edit Sub-Modal */}
-        <Modal
-          visible={walletFormOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setWalletFormOpen(false)}
-        >
-          <Pressable style={styles.backdrop} onPress={() => setWalletFormOpen(false)}>
-            <Pressable style={styles.dialogWrap} onPress={(e) => e.stopPropagation()}>
+        {/* In-Modal Overlay for Wallet Add/Edit (avoids nested Android <Modal> + lifts cleanly above keyboard) */}
+        {walletFormOpen ? (
+          <View
+            style={[
+              styles.overlayBackdrop,
+              { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12) },
+            ]}
+          >
+            <ScrollView
+              contentContainerStyle={styles.overlayScroll}
+              keyboardShouldPersistTaps="handled"
+              bounces={false}
+            >
               <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.dialogBody}>
                 <Text style={[styles.sectionTitle, { color: palette.gold }]}>
                   {editingWallet ? 'EDIT DOMPET' : 'TAMBAH DOMPET'}
@@ -634,16 +768,31 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                   ]}
                 />
 
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>SALDO AWAL (RUPIAH)</Text>
-                <TextInput
-                  value={wInitialText}
-                  onChangeText={setWInitialText}
-                  keyboardType="numeric"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
+                <View style={styles.fieldRowBetween}>
+                  <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>SALDO AWAL</Text>
+                  <Text style={[styles.previewAmt, { color: palette.gold }]}>
+                    = {formatRupiah(parsedInitialBalance)}
+                  </Text>
+                </View>
+                <View style={styles.signRow}>
+                  <PixelChip
+                    palette={palette}
+                    label={wInitialNegative ? '− Minus' : '+ Positif'}
+                    active={wInitialNegative}
+                    activeColor={palette.expense}
+                    activeTextColor={palette.onExpense}
+                    onPress={() => setWInitialNegative((prev) => !prev)}
+                  />
+                  <TextInput
+                    value={wInitialAbsText}
+                    onChangeText={setWInitialAbsText}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.input,
+                      { flex: 1, backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+                    ]}
+                  />
+                </View>
 
                 <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>IKON</Text>
                 <View style={styles.inlineRow}>
@@ -651,6 +800,8 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     <Pressable
                       key={ic}
                       onPress={() => setWIcon(ic)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Pilih ikon ${ic}`}
                       style={[
                         styles.iconChoice,
                         {
@@ -670,6 +821,9 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     <Pressable
                       key={hex}
                       onPress={() => setWColor(hex)}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Pilih warna ${hex}`}
                       style={[
                         styles.swatch,
                         {
@@ -687,7 +841,10 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     palette={palette}
                     label="BATAL"
                     compact
-                    onPress={() => setWalletFormOpen(false)}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setWalletFormOpen(false);
+                    }}
                     style={{ flex: 1 }}
                   />
                   <PixelButton
@@ -697,25 +854,29 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     compact
                     backgroundColor={palette.income}
                     borderColor={palette.incomeBorder}
-                    textColor="#FFFFFF"
+                    textColor={palette.onIncome}
                     onPress={saveWallet}
                     style={{ flex: 1 }}
                   />
                 </View>
               </PixelBox>
-            </Pressable>
-          </Pressable>
-        </Modal>
+            </ScrollView>
+          </View>
+        ) : null}
 
-        {/* Category Add/Edit Sub-Modal */}
-        <Modal
-          visible={catFormOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setCatFormOpen(false)}
-        >
-          <Pressable style={styles.backdrop} onPress={() => setCatFormOpen(false)}>
-            <Pressable style={styles.dialogWrap} onPress={(e) => e.stopPropagation()}>
+        {/* In-Modal Overlay for Category Add/Edit */}
+        {catFormOpen ? (
+          <View
+            style={[
+              styles.overlayBackdrop,
+              { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12) },
+            ]}
+          >
+            <ScrollView
+              contentContainerStyle={styles.overlayScroll}
+              keyboardShouldPersistTaps="handled"
+              bounces={false}
+            >
               <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.dialogBody}>
                 <Text style={[styles.sectionTitle, { color: palette.gold }]}>
                   {editingCat ? 'EDIT KATEGORI' : 'TAMBAH KATEGORI'}
@@ -739,6 +900,8 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     <Pressable
                       key={ic}
                       onPress={() => setCIcon(ic)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Pilih ikon ${ic}`}
                       style={[
                         styles.iconChoice,
                         {
@@ -758,6 +921,9 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     <Pressable
                       key={hex}
                       onPress={() => setCColor(hex)}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Pilih warna ${hex}`}
                       style={[
                         styles.swatch,
                         {
@@ -775,7 +941,10 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     palette={palette}
                     label="BATAL"
                     compact
-                    onPress={() => setCatFormOpen(false)}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setCatFormOpen(false);
+                    }}
                     style={{ flex: 1 }}
                   />
                   <PixelButton
@@ -785,15 +954,15 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
                     compact
                     backgroundColor={palette.income}
                     borderColor={palette.incomeBorder}
-                    textColor="#FFFFFF"
+                    textColor={palette.onIncome}
                     onPress={saveCategory}
                     style={{ flex: 1 }}
                   />
                 </View>
               </PixelBox>
-            </Pressable>
-          </Pressable>
-        </Modal>
+            </ScrollView>
+          </View>
+        ) : null}
       </SafeAreaView>
     </Modal>
   );
@@ -852,22 +1021,26 @@ const styles = StyleSheet.create({
   },
   itemSub: {
     fontFamily: FONTS.body,
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 17,
   },
   itemActions: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 10,
   },
   iconAction: {
-    padding: 8,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   archivedWrap: {
     gap: 6,
   },
   archivedLabel: {
-    fontFamily: FONTS.pixel,
-    fontSize: 9,
+    fontFamily: FONTS.bodyBold,
+    fontSize: 10.5,
+    letterSpacing: 0.4,
   },
   archivedRow: {
     borderWidth: 2,
@@ -904,41 +1077,65 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  fieldLabel: {
-    fontFamily: FONTS.pixel,
-    fontSize: 9.5,
+  fieldRowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginTop: 4,
+  },
+  fieldLabel: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
+    marginTop: 4,
+  },
+  previewAmt: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  signRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   input: {
     borderWidth: 2,
+    minHeight: 48,
     paddingHorizontal: 11,
     paddingVertical: 9,
     fontFamily: FONTS.body,
     fontSize: 14,
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(8, 6, 16, 0.72)',
-    justifyContent: 'center',
-    padding: 16,
+  overlayBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(8, 6, 16, 0.78)',
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    zIndex: 40,
   },
-  dialogWrap: {
-    width: '100%',
+  overlayScroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
   },
   dialogBody: {
     padding: 14,
     gap: 8,
   },
   iconChoice: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   swatch: {
-    width: 28,
-    height: 28,
+    width: 36,
+    height: 36,
   },
   dialogActions: {
     flexDirection: 'row',

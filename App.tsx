@@ -9,73 +9,46 @@ import {
 import { VT323_400Regular } from '@expo-google-fonts/vt323';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { PixelPopup } from './src/components/PixelPopup';
 import { ScreenPager } from './src/components/ScreenPager';
 import { TopNavBar } from './src/components/TopNavBar';
-import { UndoToast } from './src/components/UndoToast';
-import { Transaction } from './src/domain/types';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { RecordScreen } from './src/screens/RecordScreen';
-import { SettingsModal } from './src/screens/SettingsModal';
+import { SettingsModal, SettingsSectionTarget } from './src/screens/SettingsModal';
 import { SummaryScreen } from './src/screens/SummaryScreen';
 import { AppStoreProvider, useAppStore } from './src/state/AppStore';
 
-interface ToastState {
-  txId: string;
-  message: string;
-}
-
 function AppShell() {
-  const { palette, repo, refresh } = useAppStore();
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { palette, drilldown, setDrilldown, popup, dismissPopup } = useAppStore();
 
   const [activePage, setActivePage] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionTarget>('top');
 
   const navigateToPage = useCallback((index: number) => {
     setActivePage(index);
   }, []);
 
-  const dismissToast = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    setToast(null);
-  }, []);
-
-  const handleSavedTransaction = useCallback(
-    (tx: Transaction, summaryText: string) => {
-      dismissToast();
-      setToast({ txId: tx.id, message: summaryText });
-      toastTimerRef.current = setTimeout(() => {
-        setToast(null);
-        toastTimerRef.current = null;
-      }, 4000);
-    },
-    [dismissToast],
-  );
-
-  const handleUndo = useCallback(() => {
-    if (!toast) return;
-    repo.deleteTransaction(toast.txId);
-    dismissToast();
-    refresh();
-  }, [toast, repo, dismissToast, refresh]);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
+  const openSettings = useCallback((section: SettingsSectionTarget = 'top') => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
   }, []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (popup) {
+        dismissPopup();
+        return true;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
+        return true;
+      }
+      if (activePage === 1 && drilldown) {
+        setDrilldown(null);
         return true;
       }
       if (activePage !== 0) {
@@ -85,10 +58,15 @@ function AppShell() {
       return false;
     });
     return () => sub.remove();
-  }, [activePage, settingsOpen, navigateToPage]);
+  }, [activePage, settingsOpen, drilldown, popup, dismissPopup, setDrilldown, navigateToPage]);
 
   return (
-    <View style={[styles.outerFrame, { backgroundColor: Platform.OS === 'web' ? '#0B0814' : palette.bg }]}>
+    <View
+      style={[
+        styles.outerFrame,
+        { backgroundColor: Platform.OS === 'web' ? '#0B0814' : palette.bg },
+      ]}
+    >
       <SafeAreaView
         style={[
           styles.safe,
@@ -102,33 +80,30 @@ function AppShell() {
           palette={palette}
           activeIndex={activePage}
           onSelectTab={navigateToPage}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettings('top')}
         />
 
         <ScreenPager
           activePage={activePage}
           onPageSelected={setActivePage}
           pages={[
-            <RecordScreen key="rec" onSaved={handleSavedTransaction} />,
-            <HistoryScreen key="his" onOpenSettings={() => setSettingsOpen(true)} />,
+            <RecordScreen key="rec" />,
+            <HistoryScreen key="his" onOpenSettings={() => openSettings('top')} />,
             <SummaryScreen
               key="sum"
               onJumpToHistory={() => navigateToPage(1)}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenCycleSettings={() => openSettings('cycle')}
             />,
           ]}
         />
 
-        {toast ? (
-          <UndoToast
-            palette={palette}
-            message={toast.message}
-            onUndo={handleUndo}
-            onDismiss={dismissToast}
-          />
-        ) : null}
+        <SettingsModal
+          visible={settingsOpen}
+          initialSection={settingsSection}
+          onClose={() => setSettingsOpen(false)}
+        />
 
-        <SettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        <PixelPopup palette={palette} popup={popup} onDismiss={dismissPopup} />
       </SafeAreaView>
     </View>
   );

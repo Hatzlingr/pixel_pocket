@@ -18,10 +18,12 @@ export function PixelBar({
   height = 14,
 }: PixelBarProps) {
   const clamped = Math.min(1, Math.max(0, ratio));
-  const filledCount = Math.round(clamped * segments);
+  const filledCount = clamped > 0 ? Math.max(1, Math.round(clamped * segments)) : 0;
 
   return (
     <View
+      accessibilityRole="progressbar"
+      accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped * 100) }}
       style={[
         styles.track,
         {

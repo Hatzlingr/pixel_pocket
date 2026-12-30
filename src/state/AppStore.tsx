@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { PopupData } from '../components/PixelPopup';
 import { getDatabaseRepository } from '../db/client';
 import { AppSnapshot, DatabaseRepository } from '../db/repository';
 import { calculateActiveTotalBalance, calculateWalletBalances } from '../domain/accounting';
@@ -20,6 +21,9 @@ interface AppStoreValue {
   refresh: () => void;
   drilldown: HistoryDrilldownFilter | null;
   setDrilldown: (filter: HistoryDrilldownFilter | null) => void;
+  popup: PopupData | null;
+  showPopup: (data: PopupData) => void;
+  dismissPopup: () => void;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
@@ -28,10 +32,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const repo = useMemo(() => getDatabaseRepository(), []);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(() => repo.getSnapshot());
   const [drilldown, setDrilldown] = useState<HistoryDrilldownFilter | null>(null);
+  const [popup, setPopup] = useState<PopupData | null>(null);
 
   const refresh = useCallback(() => {
     setSnapshot(repo.getSnapshot());
   }, [repo]);
+
+  const showPopup = useCallback((data: PopupData) => {
+    setPopup(data);
+  }, []);
+
+  const dismissPopup = useCallback(() => {
+    setPopup(null);
+  }, []);
 
   const walletBalances = useMemo(
     () => calculateWalletBalances(snapshot.wallets, snapshot.transactions),
@@ -58,8 +71,22 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       refresh,
       drilldown,
       setDrilldown,
+      popup,
+      showPopup,
+      dismissPopup,
     }),
-    [repo, snapshot, walletBalances, activeTotalBalance, palette, refresh, drilldown],
+    [
+      repo,
+      snapshot,
+      walletBalances,
+      activeTotalBalance,
+      palette,
+      refresh,
+      drilldown,
+      popup,
+      showPopup,
+      dismissPopup,
+    ],
   );
 
   return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;

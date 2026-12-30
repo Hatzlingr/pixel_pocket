@@ -1,6 +1,12 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
+export function usePagerControl() {
+  return {
+    setPagerScrollEnabled: (_enabled: boolean) => {},
+  };
+}
+
 interface ScreenPagerProps {
   activePage: number;
   onPageSelected: (index: number) => void;

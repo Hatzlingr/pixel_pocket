@@ -1,6 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import PagerView from 'react-native-pager-view';
+
+interface PagerControlValue {
+  setPagerScrollEnabled: (enabled: boolean) => void;
+}
+
+const PagerControlContext = createContext<PagerControlValue>({
+  setPagerScrollEnabled: () => {},
+});
+
+export function usePagerControl(): PagerControlValue {
+  return useContext(PagerControlContext);
+}
 
 interface ScreenPagerProps {
   activePage: number;
@@ -10,28 +22,45 @@ interface ScreenPagerProps {
 
 export function ScreenPager({ activePage, onPageSelected, pages }: ScreenPagerProps) {
   const pagerRef = useRef<PagerView>(null);
+  const lastNativePageRef = useRef(activePage);
+
+  const setPagerScrollEnabled = useCallback((enabled: boolean) => {
+    pagerRef.current?.setScrollEnabled(enabled);
+  }, []);
 
   useEffect(() => {
-    pagerRef.current?.setPage(activePage);
+    if (activePage !== lastNativePageRef.current) {
+      lastNativePageRef.current = activePage;
+      pagerRef.current?.setPage(activePage);
+    }
+    // Always re-enable pager scroll after any page transition
+    pagerRef.current?.setScrollEnabled(true);
   }, [activePage]);
 
   return (
-    <PagerView
-      ref={pagerRef}
-      style={styles.pager}
-      initialPage={0}
-      onPageSelected={(e) => onPageSelected(e.nativeEvent.position)}
-    >
-      <View key="record" style={styles.pageFill}>
-        {pages[0]}
-      </View>
-      <View key="history" style={styles.pageFill}>
-        {pages[1]}
-      </View>
-      <View key="summary" style={styles.pageFill}>
-        {pages[2]}
-      </View>
-    </PagerView>
+    <PagerControlContext.Provider value={{ setPagerScrollEnabled }}>
+      <PagerView
+        ref={pagerRef}
+        style={styles.pager}
+        initialPage={0}
+        onPageSelected={(e) => {
+          const pos = e.nativeEvent.position;
+          lastNativePageRef.current = pos;
+          pagerRef.current?.setScrollEnabled(true);
+          onPageSelected(pos);
+        }}
+      >
+        <View key="record" collapsable={false} style={styles.pageFill}>
+          {pages[0]}
+        </View>
+        <View key="history" collapsable={false} style={styles.pageFill}>
+          {pages[1]}
+        </View>
+        <View key="summary" collapsable={false} style={styles.pageFill}>
+          {pages[2]}
+        </View>
+      </PagerView>
+    </PagerControlContext.Provider>
   );
 }
 

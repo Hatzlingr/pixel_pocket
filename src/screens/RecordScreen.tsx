@@ -1,35 +1,42 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { DateTimePickerField } from '../components/DateTimePickerField';
+import { PagerSafeHorizontalScroll } from '../components/PagerSafeHorizontalScroll';
+import { PixelBottomSheet } from '../components/PixelBottomSheet';
 import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
 import { PixelNumpad } from '../components/PixelNumpad';
-import { formatShortDate, getLocalDayKey, parseLocalDateInput } from '../domain/dateFormat';
+import { formatShortDate, formatTimeOnly } from '../domain/dateFormat';
 import { applyNumpadKey, formatRupiah, MAX_AMOUNT_VALUE, NumpadKey } from '../domain/format';
-import { Transaction, TransactionType } from '../domain/types';
+import { TransactionType } from '../domain/types';
 import { triggerKeyTap, triggerSaveFeedback } from '../services/feedback';
 import { useAppStore } from '../state/AppStore';
 import { PixelIcon } from '../theme/icons';
 import { FONTS } from '../theme/typography';
 
-interface RecordScreenProps {
-  onSaved: (tx: Transaction, summaryText: string) => void;
+function computeAmountFontSize(formatted: string, compact: boolean): number {
+  const len = formatted.length;
+  if (len <= 11) return compact ? 42 : 48;
+  if (len <= 14) return compact ? 34 : 38;
+  if (len <= 17) return 29;
+  return 24;
 }
 
-export function RecordScreen({ onSaved }: RecordScreenProps) {
-  const { palette, snapshot, walletBalances, repo, refresh } = useAppStore();
+export function RecordScreen() {
+  const { palette, snapshot, walletBalances, repo, refresh, showPopup } = useAppStore();
   const { settings } = snapshot;
+  const { height: windowHeight } = useWindowDimensions();
+  const isCompact = windowHeight < 740;
 
   const activeWallets = useMemo(
     () => snapshot.wallets.filter((w) => !w.isArchived),
@@ -66,10 +73,10 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
   const [walletPickerTarget, setWalletPickerTarget] = useState<'from' | 'to' | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
-  const [dateInputText, setDateInputText] = useState('');
+  const [dateDraftMs, setDateDraftMs] = useState<number>(() => Date.now());
+  const [dateDraftTouched, setDateDraftTouched] = useState(false);
   const [adminFeeText, setAdminFeeText] = useState('');
 
-  // Keep selected wallet valid if wallets are archived/restored in Settings
   useEffect(() => {
     if (!activeWallets.some((w) => w.id === walletId)) {
       const next = activeWallets.find((w) => w.id === settings.lastWalletId) ?? activeWallets[0];
@@ -86,7 +93,6 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
     }
   }, [mode, walletId, toWalletId, activeWallets]);
 
-  // Keep selected category aligned with current mode
   useEffect(() => {
     if (mode === 'expense') {
       if (!expenseCategories.some((c) => c.id === categoryId)) {
@@ -111,6 +117,7 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
   const currentWallet = activeWallets.find((w) => w.id === walletId);
   const destWallet = activeWallets.find((w) => w.id === toWalletId);
   const visibleCategories = mode === 'income' ? incomeCategories : expenseCategories;
+  const currentCategory = visibleCategories.find((c) => c.id === categoryId);
 
   const modeColor =
     mode === 'expense' ? palette.expense : mode === 'income' ? palette.income : palette.transfer;
@@ -120,6 +127,11 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
       : mode === 'income'
         ? palette.incomeBorder
         : palette.transferBorder;
+  const modeTextColor =
+    mode === 'expense' ? palette.onExpense : mode === 'income' ? palette.onIncome : palette.onTransfer;
+
+  const formattedAmount = formatRupiah(amount);
+  const amountFontSize = computeAmountFontSize(formattedAmount, isCompact);
 
   const canSave =
     amount > 0 &&
@@ -133,48 +145,39 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
     setAmount((prev) => applyNumpadKey(prev, key));
   };
 
+  const handleSwapTransferWallets = () => {
+    if (!walletId || !toWalletId) return;
+    triggerKeyTap(settings.hapticsEnabled);
+    const oldFrom = walletId;
+    setWalletId(toWalletId);
+    setToWalletId(oldFrom);
+  };
+
   const openDetailModal = () => {
-    const baseMs = customOccurredAt ?? Date.now();
     setNoteDraft(note);
-    setDateInputText(getLocalDayKey(baseMs));
+    setDateDraftMs(customOccurredAt ?? Date.now());
+    setDateDraftTouched(customOccurredAt !== null);
     setAdminFeeText(adminFee > 0 ? String(adminFee) : '');
     setDetailOpen(true);
   };
 
-  const applyDetailModal = () => {
-    const nowMs = Date.now();
-    const baseMs = customOccurredAt ?? nowMs;
-    const parsedDate = parseLocalDateInput(dateInputText, baseMs);
-    if (parsedDate === null) {
-      Alert.alert('Tanggal tidak valid', 'Gunakan format YYYY-MM-DD (contoh: 2026-12-30).');
-      return;
-    }
+  const parsedAdminFeePreview = useMemo(() => {
+    const cleaned = adminFeeText.replace(/[^\d]/g, '');
+    return cleaned ? Number(cleaned) : 0;
+  }, [adminFeeText]);
 
+  const applyDetailModal = () => {
     const cleanedFee = adminFeeText.replace(/[^\d]/g, '');
     const parsedFee = cleanedFee ? Number(cleanedFee) : 0;
-    if (!Number.isInteger(parsedFee) || parsedFee < 0 || parsedFee > MAX_AMOUNT_VALUE) {
+    if (!Number.isSafeInteger(parsedFee) || parsedFee < 0 || parsedFee > MAX_AMOUNT_VALUE) {
       Alert.alert('Biaya admin tidak valid', 'Masukkan angka bulat positif.');
       return;
     }
 
     setNote(noteDraft);
-    setCustomOccurredAt(getLocalDayKey(parsedDate) === getLocalDayKey(nowMs) ? null : parsedDate);
+    setCustomOccurredAt(dateDraftTouched ? dateDraftMs : null);
     setAdminFee(mode === 'transfer' ? parsedFee : 0);
     setDetailOpen(false);
-  };
-
-  const setPresetDayOffset = (daysAgo: number) => {
-    const now = new Date();
-    const target = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - daysAgo,
-      now.getHours(),
-      now.getMinutes(),
-      0,
-      0,
-    );
-    setDateInputText(getLocalDayKey(target.getTime()));
   };
 
   const handleSave = () => {
@@ -197,15 +200,39 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
       });
 
       const prefix = mode === 'expense' ? '-' : mode === 'income' ? '+' : '⇄ ';
-      const summary = `Tersimpan! ${prefix}${formatRupiah(saved.amount)}`;
+      const contextLabel =
+        mode === 'transfer'
+          ? `${currentWallet?.name ?? '?'} → ${destWallet?.name ?? '?'}`
+          : `${currentCategory?.name ?? 'Transaksi'} · ${currentWallet?.name ?? '?'}`;
+      const feeLine = saved.adminFee > 0 ? `\nBiaya admin: ${formatRupiah(saved.adminFee)}` : '';
 
-      // Reset immediately so the next entry is ready in 0 taps
+      // Reset immediately so next entry is ready right after closing popup
       setAmount(0);
       setNote('');
       setAdminFee(0);
       setCustomOccurredAt(null);
       refresh();
-      onSaved(saved, summary);
+
+      showPopup({
+        title:
+          mode === 'expense'
+            ? 'PENGELUARAN DICATAT!'
+            : mode === 'income'
+              ? 'PEMASUKAN DICATAT!'
+              : 'PINDAH SALDO BERHASIL!',
+        message: `${prefix}${formatRupiah(saved.amount)}\n${contextLabel}${feeLine}`,
+        tone: 'success',
+        undoLabel: 'URUNGKAN',
+        onUndo: () => {
+          repo.deleteTransaction(saved.id);
+          refresh();
+          showPopup({
+            title: 'DIBATALKAN',
+            message: 'Transaksi terakhir berhasil dibatalkan dan saldo dikembalikan.',
+            tone: 'info',
+          });
+        },
+      });
     } catch (err) {
       Alert.alert('Gagal menyimpan', err instanceof Error ? err.message : 'Terjadi kesalahan.');
     }
@@ -213,21 +240,49 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
 
   const detailSummaryParts: string[] = [];
   if (note.trim()) detailSummaryParts.push(note.trim());
-  detailSummaryParts.push(customOccurredAt ? formatShortDate(customOccurredAt) : 'Hari ini');
+  if (customOccurredAt !== null) {
+    detailSummaryParts.push(`${formatShortDate(customOccurredAt)} · ${formatTimeOnly(customOccurredAt)}`);
+  } else {
+    detailSummaryParts.push('Hari ini');
+  }
   if (mode === 'transfer' && adminFee > 0) {
     detailSummaryParts.push(`Admin ${formatRupiah(adminFee)}`);
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: palette.bg }]}>
-      <View style={styles.topSection}>
+    <ScrollView
+      style={[styles.scrollRoot, { backgroundColor: palette.bg }]}
+      contentContainerStyle={[styles.container, isCompact && styles.containerCompact]}
+      bounces={false}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={[styles.topSection, isCompact && { gap: 8 }]}>
         {/* Mode Switch */}
         <View style={styles.modeRow}>
           {(
             [
-              { key: 'expense', label: '- KELUAR', color: palette.expense, border: palette.expenseBorder },
-              { key: 'income', label: '+ MASUK', color: palette.income, border: palette.incomeBorder },
-              { key: 'transfer', label: '⇄ PINDAH', color: palette.transfer, border: palette.transferBorder },
+              {
+                key: 'expense',
+                label: '- KELUAR',
+                color: palette.expense,
+                border: palette.expenseBorder,
+                fg: palette.onExpense,
+              },
+              {
+                key: 'income',
+                label: '+ MASUK',
+                color: palette.income,
+                border: palette.incomeBorder,
+                fg: palette.onIncome,
+              },
+              {
+                key: 'transfer',
+                label: '⇄ PINDAH',
+                color: palette.transfer,
+                border: palette.transferBorder,
+                fg: palette.onTransfer,
+              },
             ] as const
           ).map((item) => {
             const active = mode === item.key;
@@ -249,10 +304,7 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
                 ]}
               >
                 <Text
-                  style={[
-                    styles.modeText,
-                    { color: active ? '#FFFFFF' : palette.textMuted },
-                  ]}
+                  style={[styles.modeText, { color: active ? item.fg : palette.textMuted }]}
                   numberOfLines={1}
                 >
                   {item.label}
@@ -268,28 +320,69 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
           backgroundColor={palette.inset}
           borderColor={amount > 0 ? modeColor : palette.gold}
           shadowOffset={3}
-          contentStyle={styles.displayBox}
+          contentStyle={[styles.displayBox, isCompact && { padding: 10, gap: 6 }]}
         >
           {/* Wallet selector row */}
           {mode === 'transfer' ? (
             <View style={styles.transferWalletRow}>
               <Pressable
                 onPress={() => setWalletPickerTarget('from')}
-                style={[styles.walletPill, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Pilih dompet asal"
+                style={[
+                  styles.transferPill,
+                  { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+                ]}
               >
-                <PixelIcon name={currentWallet?.iconKey ?? 'wallet'} size={13} color={palette.gold} />
-                <Text style={[styles.walletPillText, { color: palette.text }]} numberOfLines={1}>
-                  {currentWallet?.name ?? 'Pilih'} ▾
+                <View style={styles.transferPillTop}>
+                  <PixelIcon name={currentWallet?.iconKey ?? 'wallet'} size={13} color={palette.gold} />
+                  <Text style={[styles.walletPillText, { color: palette.text }]} numberOfLines={1}>
+                    {currentWallet?.name ?? 'Asal'} ▾
+                  </Text>
+                </View>
+                <Text style={[styles.transferBalText, { color: palette.income }]} numberOfLines={1}>
+                  {formatRupiah(walletBalances.get(walletId) ?? 0, {
+                    masked: settings.hideBalances,
+                  })}
                 </Text>
               </Pressable>
-              <PixelIcon name="transfer" size={16} color={palette.transfer} />
+
+              <Pressable
+                onPress={handleSwapTransferWallets}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Tukar dompet asal dan tujuan"
+                style={({ pressed }) => [
+                  styles.swapBtn,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.transfer,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <PixelIcon name="transfer" size={16} color={palette.transfer} />
+              </Pressable>
+
               <Pressable
                 onPress={() => setWalletPickerTarget('to')}
-                style={[styles.walletPill, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Pilih dompet tujuan"
+                style={[
+                  styles.transferPill,
+                  { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+                ]}
               >
-                <PixelIcon name={destWallet?.iconKey ?? 'wallet'} size={13} color={palette.transfer} />
-                <Text style={[styles.walletPillText, { color: palette.text }]} numberOfLines={1}>
-                  {destWallet?.name ?? 'Tujuan'} ▾
+                <View style={styles.transferPillTop}>
+                  <PixelIcon name={destWallet?.iconKey ?? 'wallet'} size={13} color={palette.transfer} />
+                  <Text style={[styles.walletPillText, { color: palette.text }]} numberOfLines={1}>
+                    {destWallet?.name ?? 'Tujuan'} ▾
+                  </Text>
+                </View>
+                <Text style={[styles.transferBalText, { color: palette.textMuted }]} numberOfLines={1}>
+                  {formatRupiah(walletBalances.get(toWalletId) ?? 0, {
+                    masked: settings.hideBalances,
+                  })}
                 </Text>
               </Pressable>
             </View>
@@ -297,9 +390,15 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
             <View style={styles.walletRow}>
               <Pressable
                 onPress={() => setWalletPickerTarget('from')}
-                style={[styles.walletPill, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel="Pilih dompet"
+                style={[
+                  styles.walletPill,
+                  { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+                ]}
               >
-                <PixelIcon name={currentWallet?.iconKey ?? 'wallet'} size={13} color={palette.gold} />
+                <PixelIcon name={currentWallet?.iconKey ?? 'wallet'} size={14} color={palette.gold} />
                 <Text style={[styles.walletPillText, { color: palette.text }]} numberOfLines={1}>
                   {currentWallet?.name ?? 'Dompet'} ▾
                 </Text>
@@ -312,17 +411,20 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
             </View>
           )}
 
-          {/* Giant Tabular Rupiah Readout */}
-          <View style={styles.amountRow}>
+          {/* Giant Tabular Rupiah Readout (Dynamic Size works on Android & iOS) */}
+          <View style={[styles.amountRow, isCompact && { minHeight: 44 }]}>
             <Text
               style={[
                 styles.amountText,
-                { color: amount > 0 ? palette.gold : palette.textMuted },
+                {
+                  color: amount > 0 ? palette.gold : palette.textMuted,
+                  fontSize: amountFontSize,
+                  lineHeight: amountFontSize + 4,
+                },
               ]}
               numberOfLines={1}
-              adjustsFontSizeToFit
             >
-              {formatRupiah(amount)}
+              {formattedAmount}
             </Text>
           </View>
 
@@ -330,10 +432,11 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
           <Pressable
             onPress={openDetailModal}
             accessibilityRole="button"
+            accessibilityLabel="Buka detail catatan, tanggal, dan jam"
             style={[styles.detailStrip, { borderTopColor: palette.border }]}
           >
             <View style={styles.detailLeft}>
-              <PixelIcon name="note" size={13} color={palette.textMuted} />
+              <PixelIcon name="note" size={14} color={palette.textMuted} />
               <Text style={[styles.detailPreviewText, { color: palette.textMuted }]} numberOfLines={1}>
                 {detailSummaryParts.join(' · ')}
               </Text>
@@ -342,13 +445,9 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
           </Pressable>
         </PixelBox>
 
-        {/* Quick Category Strip */}
+        {/* Quick Category Strip — PagerSafeHorizontalScroll prevents Android PagerView from stealing drags */}
         {mode !== 'transfer' ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoryStrip}
-          >
+          <PagerSafeHorizontalScroll contentContainerStyle={styles.categoryStrip}>
             {visibleCategories.map((cat) => (
               <PixelChip
                 key={cat.id}
@@ -363,7 +462,7 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
                 }}
               />
             ))}
-          </ScrollView>
+          </PagerSafeHorizontalScroll>
         ) : activeWallets.length < 2 ? (
           <Text style={[styles.transferHint, { color: palette.expense }]}>
             Butuh minimal 2 dompet aktif untuk pindah saldo.
@@ -376,8 +475,8 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
       </View>
 
       {/* Bottom Numpad + Primary Save CTA */}
-      <View style={styles.bottomSection}>
-        <PixelNumpad palette={palette} onKey={handleKey} />
+      <View style={[styles.bottomSection, isCompact && { gap: 8 }]}>
+        <PixelNumpad palette={palette} onKey={handleKey} compact={isCompact} />
         <PixelButton
           palette={palette}
           label={
@@ -390,186 +489,161 @@ export function RecordScreen({ onSaved }: RecordScreenProps) {
           icon="check"
           backgroundColor={modeColor}
           borderColor={modeBorder}
-          textColor="#FFFFFF"
+          textColor={modeTextColor}
           disabled={!canSave}
           onPress={handleSave}
           style={styles.saveBtn}
         />
       </View>
 
-      {/* Wallet Picker Modal */}
-      <Modal
+      {/* Wallet Picker Sheet */}
+      <PixelBottomSheet
         visible={walletPickerTarget !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setWalletPickerTarget(null)}
+        palette={palette}
+        title={walletPickerTarget === 'to' ? 'PILIH DOMPET TUJUAN' : 'PILIH DOMPET'}
+        onClose={() => setWalletPickerTarget(null)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setWalletPickerTarget(null)}>
-          <Pressable style={styles.sheetWrap} onPress={(e) => e.stopPropagation()}>
-            <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.sheetContent}>
-              <View style={styles.sheetHeader}>
-                <Text style={[styles.sheetTitle, { color: palette.gold }]}>
-                  {walletPickerTarget === 'to' ? 'PILIH DOMPET TUJUAN' : 'PILIH DOMPET'}
-                </Text>
-                <Pressable onPress={() => setWalletPickerTarget(null)} style={styles.sheetClose}>
-                  <PixelIcon name="close" size={18} color={palette.textMuted} />
-                </Pressable>
+        {activeWallets.map((w) => {
+          const selected = walletPickerTarget === 'to' ? w.id === toWalletId : w.id === walletId;
+          return (
+            <Pressable
+              key={w.id}
+              onPress={() => {
+                if (walletPickerTarget === 'to') {
+                  setToWalletId(w.id);
+                  if (w.id === walletId) {
+                    const alt = activeWallets.find((x) => x.id !== w.id);
+                    if (alt) setWalletId(alt.id);
+                  }
+                } else {
+                  setWalletId(w.id);
+                  if (mode === 'transfer' && w.id === toWalletId) {
+                    const alt = activeWallets.find((x) => x.id !== w.id);
+                    if (alt) setToWalletId(alt.id);
+                  }
+                }
+                setWalletPickerTarget(null);
+              }}
+              style={[
+                styles.walletOption,
+                {
+                  backgroundColor: selected ? palette.surfaceAlt : palette.inset,
+                  borderColor: selected ? palette.gold : palette.border,
+                },
+              ]}
+            >
+              <View style={styles.walletOptionLeft}>
+                <PixelIcon name={w.iconKey} size={18} color={w.colorHex} />
+                <Text style={[styles.walletOptionName, { color: palette.text }]}>{w.name}</Text>
               </View>
-              <ScrollView style={styles.sheetList}>
-                {activeWallets.map((w) => {
-                  const selected =
-                    walletPickerTarget === 'to' ? w.id === toWalletId : w.id === walletId;
-                  return (
-                    <Pressable
-                      key={w.id}
-                      onPress={() => {
-                        if (walletPickerTarget === 'to') {
-                          setToWalletId(w.id);
-                          if (w.id === walletId) {
-                            const alt = activeWallets.find((x) => x.id !== w.id);
-                            if (alt) setWalletId(alt.id);
-                          }
-                        } else {
-                          setWalletId(w.id);
-                          if (mode === 'transfer' && w.id === toWalletId) {
-                            const alt = activeWallets.find((x) => x.id !== w.id);
-                            if (alt) setToWalletId(alt.id);
-                          }
-                        }
-                        setWalletPickerTarget(null);
-                      }}
-                      style={[
-                        styles.walletOption,
-                        {
-                          backgroundColor: selected ? palette.surfaceAlt : palette.inset,
-                          borderColor: selected ? palette.gold : palette.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.walletOptionLeft}>
-                        <PixelIcon name={w.iconKey} size={18} color={w.colorHex} />
-                        <Text style={[styles.walletOptionName, { color: palette.text }]}>{w.name}</Text>
-                      </View>
-                      <Text style={[styles.walletOptionBal, { color: palette.gold }]}>
-                        {formatRupiah(walletBalances.get(w.id) ?? 0, {
-                          masked: settings.hideBalances,
-                        })}
-                      </Text>
-                    </Pressable>
-                  );
+              <Text style={[styles.walletOptionBal, { color: palette.gold }]}>
+                {formatRupiah(walletBalances.get(w.id) ?? 0, {
+                  masked: settings.hideBalances,
                 })}
-              </ScrollView>
-            </PixelBox>
-          </Pressable>
-        </Pressable>
-      </Modal>
+              </Text>
+            </Pressable>
+          );
+        })}
+      </PixelBottomSheet>
 
-      {/* + Detail Bottom Sheet Modal */}
-      <Modal
+      {/* + Detail Sheet — Keyboard-aware & scrollable with native Date + Time pickers */}
+      <PixelBottomSheet
         visible={detailOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setDetailOpen(false)}
+        palette={palette}
+        title="DETAIL TRANSAKSI"
+        onClose={() => setDetailOpen(false)}
+        footer={
+          <PixelButton
+            palette={palette}
+            label="TERAPKAN DETAIL"
+            icon="check"
+            backgroundColor={palette.gold}
+            borderColor={palette.borderStrong}
+            textColor={palette.textOnAccent}
+            onPress={applyDetailModal}
+          />
+        }
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.backdrop}
-        >
-          <Pressable style={styles.backdropTouch} onPress={() => setDetailOpen(false)} />
-          <View style={styles.sheetWrap}>
-            <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.sheetContent}>
-              <View style={styles.sheetHeader}>
-                <Text style={[styles.sheetTitle, { color: palette.gold }]}>DETAIL TRANSAKSI</Text>
-                <Pressable onPress={() => setDetailOpen(false)} style={styles.sheetClose}>
-                  <PixelIcon name="close" size={18} color={palette.textMuted} />
-                </Pressable>
-              </View>
+        <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>CATATAN (OPSIONAL)</Text>
+        <TextInput
+          value={noteDraft}
+          onChangeText={setNoteDraft}
+          placeholder="Contoh: Kopi susu es, parkir..."
+          placeholderTextColor={palette.textMuted}
+          returnKeyType="done"
+          style={[
+            styles.input,
+            { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+          ]}
+        />
 
-              <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>CATATAN (OPSIONAL)</Text>
-              <TextInput
-                value={noteDraft}
-                onChangeText={setNoteDraft}
-                placeholder="Contoh: Kopi susu es, parkir..."
-                placeholderTextColor={palette.textMuted}
-                style={[
-                  styles.input,
-                  { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                ]}
-              />
+        <DateTimePickerField
+          palette={palette}
+          valueMs={dateDraftMs}
+          onChangeMs={(nextMs) => {
+            setDateDraftMs(nextMs);
+            setDateDraftTouched(true);
+          }}
+        />
 
-              <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>TANGGAL (YYYY-MM-DD)</Text>
-              <View style={styles.presetRow}>
-                <PixelChip palette={palette} label="Hari ini" onPress={() => setPresetDayOffset(0)} />
-                <PixelChip palette={palette} label="Kemarin" onPress={() => setPresetDayOffset(1)} />
-                <PixelChip palette={palette} label="2 Hari Lalu" onPress={() => setPresetDayOffset(2)} />
-              </View>
-              <TextInput
-                value={dateInputText}
-                onChangeText={setDateInputText}
-                placeholder="2026-12-30"
-                placeholderTextColor={palette.textMuted}
-                keyboardType="numbers-and-punctuation"
-                style={[
-                  styles.input,
-                  { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                ]}
-              />
-
-              {mode === 'transfer' ? (
-                <>
-                  <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
-                    BIAYA ADMIN (OPSIONAL, RUPIAH)
-                  </Text>
-                  <TextInput
-                    value={adminFeeText}
-                    onChangeText={setAdminFeeText}
-                    placeholder="0 (contoh: 1000 atau 2500)"
-                    placeholderTextColor={palette.textMuted}
-                    keyboardType="number-pad"
-                    style={[
-                      styles.input,
-                      { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                    ]}
-                  />
-                </>
+        {mode === 'transfer' ? (
+          <>
+            <View style={styles.fieldRowBetween}>
+              <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
+                BIAYA ADMIN (OPSIONAL)
+              </Text>
+              {parsedAdminFeePreview > 0 ? (
+                <Text style={[styles.previewAmt, { color: palette.gold }]}>
+                  = {formatRupiah(parsedAdminFeePreview)}
+                </Text>
               ) : null}
-
-              <PixelButton
-                palette={palette}
-                label="TERAPKAN DETAIL"
-                icon="check"
-                backgroundColor={palette.gold}
-                borderColor={palette.borderStrong}
-                textColor={palette.textOnAccent}
-                onPress={applyDetailModal}
-                style={{ marginTop: 12 }}
-              />
-            </PixelBox>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </View>
+            </View>
+            <TextInput
+              value={adminFeeText}
+              onChangeText={setAdminFeeText}
+              placeholder="0 (contoh: 1000 atau 2500)"
+              placeholderTextColor={palette.textMuted}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              style={[
+                styles.input,
+                { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+              ]}
+            />
+          </>
+        ) : null}
+      </PixelBottomSheet>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scrollRoot: {
     flex: 1,
+  },
+  container: {
+    flexGrow: 1,
     paddingHorizontal: 14,
     paddingTop: 10,
     paddingBottom: 12,
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  containerCompact: {
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 6,
   },
   topSection: {
     gap: 10,
   },
   modeRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
   },
   modeBtn: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 46,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -595,22 +669,48 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
+  transferPill: {
+    flex: 1,
+    borderWidth: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 2,
+  },
+  transferPillTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  transferBalText: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 10.5,
+    fontVariant: ['tabular-nums'],
+  },
+  swapBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   walletPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderWidth: 2,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    minHeight: 40,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     maxWidth: '58%',
   },
   walletPillText: {
     fontFamily: FONTS.pixel,
     fontSize: 10,
+    flexShrink: 1,
   },
   walletBalanceText: {
     fontFamily: FONTS.pixel,
-    fontSize: 10,
+    fontSize: 10.5,
     fontVariant: ['tabular-nums'],
   },
   amountRow: {
@@ -620,13 +720,12 @@ const styles = StyleSheet.create({
   },
   amountText: {
     fontFamily: FONTS.display,
-    fontSize: 48,
-    lineHeight: 52,
     fontVariant: ['tabular-nums'],
   },
   detailStrip: {
     borderTopWidth: 2,
     paddingTop: 8,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -640,16 +739,17 @@ const styles = StyleSheet.create({
   },
   detailPreviewText: {
     fontFamily: FONTS.body,
-    fontSize: 12,
+    fontSize: 12.5,
     flex: 1,
   },
   detailActionText: {
     fontFamily: FONTS.pixelBold,
-    fontSize: 10,
+    fontSize: 10.5,
   },
   categoryStrip: {
-    gap: 7,
+    gap: 8,
     paddingVertical: 2,
+    paddingRight: 12,
   },
   transferHint: {
     fontFamily: FONTS.body,
@@ -662,41 +762,10 @@ const styles = StyleSheet.create({
   saveBtn: {
     width: '100%',
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(8, 6, 16, 0.72)',
-    justifyContent: 'flex-end',
-  },
-  backdropTouch: {
-    flex: 1,
-  },
-  sheetWrap: {
-    padding: 14,
-  },
-  sheetContent: {
-    padding: 14,
-    gap: 8,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  sheetTitle: {
-    fontFamily: FONTS.pixelBold,
-    fontSize: 12,
-  },
-  sheetClose: {
-    padding: 6,
-  },
-  sheetList: {
-    maxHeight: 280,
-  },
   walletOption: {
     borderWidth: 2,
     padding: 12,
-    marginBottom: 8,
+    minHeight: 50,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -714,19 +783,26 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.pixel,
     fontSize: 11,
   },
-  fieldLabel: {
-    fontFamily: FONTS.pixel,
-    fontSize: 9.5,
+  fieldRowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginTop: 6,
   },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 4,
+  fieldLabel: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
+    marginTop: 4,
+  },
+  previewAmt: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   input: {
     borderWidth: 2,
+    minHeight: 48,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: FONTS.body,

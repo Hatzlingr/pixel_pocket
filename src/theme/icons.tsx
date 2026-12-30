@@ -30,6 +30,8 @@ const ICON_PATHS = {
   download: 'M11 3h2v10h3v-2h2v2h-2v2h-2v2h-4v-2H8v-2H6v-2h2v2h3V3zM4 19h16v2H4v-2z',
   upload: 'M11 7h2v10h-2V7zm-5 4h2V9h2V7h4v2h2v2h2v2h-2v-2h-2V9h-4v2H8v2H6v-2zM4 19h16v2H4v-2z',
   calendar: 'M5 3h2v2h10V3h2v2h2v16H3V5h2V3zm0 4v2h14V7H5zm0 4v8h14v-8H5zm2 2h3v3H7v-3z',
+  clock: 'M8 3h8v2h3v3h2v8h-2v3h-3v2H8v-2H5v-3H3V8h2V5h3V3zm0 2v2H5v10h2v2h10v-2h2V7h-2V5H8zm3 2h2v5h4v2h-6V7z',
+  archive: 'M3 4h18v5h-1v11H4V9H3V4zm2 2v1h14V6H5zm1 3v9h12V9H6zm3 3h6v2H9v-2z',
   note: 'M4 3h16v18H4V3zm2 2v14h12V5H6zm2 3h8v2H8V8zm0 4h8v2H8v-2zm0 4h5v2H8v-2z',
   undo: 'M9 5h2v4h6v2h2v2h2v4h-2v2H9v-2h10v-4h-2v-2h-6v4H9v-2H7v-2H5v-2h2V9h2V7h0V5z',
 } as const;

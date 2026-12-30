@@ -8,6 +8,7 @@ import { FONTS } from '../theme/typography';
 interface PixelNumpadProps {
   palette: PixelPalette;
   onKey: (key: NumpadKey) => void;
+  compact?: boolean;
 }
 
 const ROWS: NumpadKey[][] = [
@@ -17,11 +18,14 @@ const ROWS: NumpadKey[][] = [
   ['000', '0', 'backspace'],
 ];
 
-export function PixelNumpad({ palette, onKey }: PixelNumpadProps) {
+export function PixelNumpad({ palette, onKey, compact = false }: PixelNumpadProps) {
+  const gap = compact ? 6 : 8;
+  const keyHeight = compact ? 46 : 50;
+
   return (
-    <View style={styles.grid}>
+    <View style={[styles.grid, { gap }]}>
       {ROWS.map((row, rowIndex) => (
-        <View key={rowIndex} style={styles.row}>
+        <View key={rowIndex} style={[styles.row, { gap }]}>
           {row.map((key) => {
             const isAlt = key === '000' || key === 'backspace';
             return (
@@ -45,6 +49,7 @@ export function PixelNumpad({ palette, onKey }: PixelNumpadProps) {
                       style={[
                         styles.keyFace,
                         {
+                          minHeight: keyHeight,
                           backgroundColor: isAlt ? palette.keyAltBg : palette.keyBg,
                           borderColor: palette.border,
                           transform: pressed ? [{ translateX: 2 }, { translateY: 2 }] : undefined,
@@ -52,7 +57,10 @@ export function PixelNumpad({ palette, onKey }: PixelNumpadProps) {
                       ]}
                     >
                       {key === 'backspace' ? (
-                        <PixelIcon name="backspace" size={20} color={palette.gold} />
+                        <View style={styles.bsWrap}>
+                          <PixelIcon name="backspace" size={19} color={palette.gold} />
+                          <Text style={[styles.bsHint, { color: palette.textMuted }]}>TAHAN=C</Text>
+                        </View>
                       ) : (
                         <Text
                           style={[
@@ -100,10 +108,18 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   keyFace: {
-    minHeight: 50,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bsWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  bsHint: {
+    fontFamily: FONTS.pixel,
+    fontSize: 7,
   },
   keyText: {
     fontFamily: FONTS.pixelBold,

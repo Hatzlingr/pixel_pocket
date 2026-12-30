@@ -1,9 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   SectionList,
@@ -12,17 +9,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { DateTimePickerField } from '../components/DateTimePickerField';
+import { PagerSafeHorizontalScroll } from '../components/PagerSafeHorizontalScroll';
+import { PixelBottomSheet } from '../components/PixelBottomSheet';
 import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
 import { calculateDailyNetCashflow } from '../domain/accounting';
 import { ADMIN_FEE_CATEGORY_ID } from '../domain/cycle';
-import {
-  formatDayHeader,
-  formatTimeOnly,
-  getLocalDayKey,
-  parseLocalDateInput,
-} from '../domain/dateFormat';
+import { formatDayHeader, formatTimeOnly, getLocalDayKey } from '../domain/dateFormat';
 import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
 import { Transaction, TransactionType } from '../domain/types';
 import { useAppStore } from '../state/AppStore';
@@ -52,6 +47,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     refresh,
     drilldown,
     setDrilldown,
+    showPopup,
   } = useAppStore();
   const { settings, wallets, categories, transactions } = snapshot;
 
@@ -59,7 +55,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Edit transaction modal state
+  // Edit transaction sheet state
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [editType, setEditType] = useState<TransactionType>('expense');
   const [editAmountText, setEditAmountText] = useState('');
@@ -68,7 +64,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   const [editToWalletId, setEditToWalletId] = useState<string | null>(null);
   const [editCategoryId, setEditCategoryId] = useState<string | null>(null);
   const [editNote, setEditNote] = useState('');
-  const [editDateText, setEditDateText] = useState('');
+  const [editOccurredAt, setEditOccurredAt] = useState<number>(() => Date.now());
 
   const walletMap = useMemo(() => new Map(wallets.map((w) => [w.id, w])), [wallets]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -92,6 +88,16 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     !settings.initialBalanceBannerDismissed &&
     transactions.length === 0 &&
     activeWallets.every((w) => w.initialBalance === 0);
+
+  const hasAnyFilter =
+    Boolean(selectedWalletId) || typeFilter !== 'all' || searchQuery.trim().length > 0 || Boolean(drilldown);
+
+  const resetAllFilters = () => {
+    setSelectedWalletId(null);
+    setTypeFilter('all');
+    setSearchQuery('');
+    setDrilldown(null);
+  };
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -170,39 +176,48 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     setEditToWalletId(tx.toWalletId);
     setEditCategoryId(tx.categoryId);
     setEditNote(tx.note ?? '');
-    setEditDateText(getLocalDayKey(tx.occurredAt));
+    setEditOccurredAt(tx.occurredAt);
   };
+
+  const parsedEditAmount = useMemo(() => {
+    const c = editAmountText.replace(/[^\d]/g, '');
+    return c ? Number(c) : 0;
+  }, [editAmountText]);
+
+  const parsedEditFee = useMemo(() => {
+    const c = editAdminFeeText.replace(/[^\d]/g, '');
+    return c ? Number(c) : 0;
+  }, [editAdminFeeText]);
 
   const handleSaveEdit = () => {
     if (!editingTx) return;
-    const cleanedAmount = editAmountText.replace(/[^\d]/g, '');
-    const parsedAmount = cleanedAmount ? Number(cleanedAmount) : 0;
-    const cleanedFee = editAdminFeeText.replace(/[^\d]/g, '');
-    const parsedFee = cleanedFee ? Number(cleanedFee) : 0;
-    const parsedDate = parseLocalDateInput(editDateText, editingTx.occurredAt);
-
-    if (!Number.isInteger(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_AMOUNT_VALUE) {
+    if (!Number.isSafeInteger(parsedEditAmount) || parsedEditAmount <= 0 || parsedEditAmount > MAX_AMOUNT_VALUE) {
       Alert.alert('Nominal tidak valid', 'Masukkan angka bulat lebih dari 0.');
       return;
     }
-    if (parsedDate === null) {
-      Alert.alert('Tanggal tidak valid', 'Gunakan format YYYY-MM-DD.');
+    if (!Number.isSafeInteger(parsedEditFee) || parsedEditFee < 0 || parsedEditFee > MAX_AMOUNT_VALUE) {
+      Alert.alert('Biaya admin tidak valid', 'Masukkan angka bulat positif.');
       return;
     }
 
     try {
       repo.updateTransaction(editingTx.id, {
         type: editType,
-        amount: parsedAmount,
-        adminFee: editType === 'transfer' ? parsedFee : 0,
+        amount: parsedEditAmount,
+        adminFee: editType === 'transfer' ? parsedEditFee : 0,
         walletId: editWalletId,
         toWalletId: editType === 'transfer' ? editToWalletId : null,
         categoryId: editType === 'transfer' ? null : editCategoryId,
         note: editNote.trim() || null,
-        occurredAt: parsedDate,
+        occurredAt: editOccurredAt,
       });
       setEditingTx(null);
       refresh();
+      showPopup({
+        title: 'TRANSAKSI DIPERBARUI!',
+        message: `Nominal: ${formatRupiah(parsedEditAmount)}`,
+        tone: 'success',
+      });
     } catch (err) {
       Alert.alert('Gagal menyimpan', err instanceof Error ? err.message : 'Terjadi kesalahan.');
     }
@@ -210,6 +225,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
 
   const handleDeleteEdit = () => {
     if (!editingTx) return;
+    const deletedAmt = editingTx.amount;
     Alert.alert('Hapus Transaksi?', 'Transaksi ini akan dihapus permanen dan saldo akan dihitung ulang.', [
       { text: 'Batal', style: 'cancel' },
       {
@@ -219,12 +235,16 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           repo.deleteTransaction(editingTx.id);
           setEditingTx(null);
           refresh();
+          showPopup({
+            title: 'TRANSAKSI DIHAPUS',
+            message: `Catatan sebesar ${formatRupiah(deletedAmt)} telah dihapus dan saldo disesuaikan.`,
+            tone: 'warning',
+          });
         },
       },
     ]);
   };
 
-  // Preserve archived wallet/category inside edit choices if the transaction already uses it
   const editableWallets = useMemo(() => {
     const list = [...activeWallets];
     if (editingTx) {
@@ -243,7 +263,12 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     const list = categories.filter((c) => c.type === editType && !c.isArchived);
     if (editingTx?.categoryId) {
       const existing = categoryMap.get(editingTx.categoryId);
-      if (existing && existing.type === editType && existing.isArchived && !list.some((c) => c.id === existing.id)) {
+      if (
+        existing &&
+        existing.type === editType &&
+        existing.isArchived &&
+        !list.some((c) => c.id === existing.id)
+      ) {
         list.push(existing);
       }
     }
@@ -258,6 +283,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           <Text style={[styles.balanceLabel, { color: palette.textMuted }]}>TOTAL SALDO AKTIF</Text>
           <Pressable
             onPress={toggleHideBalances}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={settings.hideBalances ? 'Tampilkan saldo' : 'Sembunyikan saldo'}
             style={[styles.eyeBtn, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
@@ -272,7 +298,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             </Text>
           </Pressable>
         </View>
-        <Text style={[styles.totalBalanceNum, { color: palette.gold }]}>
+        <Text style={[styles.totalBalanceNum, { color: palette.gold }]} numberOfLines={1}>
           {formatRupiah(activeTotalBalance, { masked: settings.hideBalances })}
         </Text>
       </PixelBox>
@@ -289,28 +315,35 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             Atur saldo awal dompetmu kapan saja lewat Pengaturan.
           </Text>
           <View style={styles.bannerActions}>
-            <Pressable onPress={onOpenSettings} style={[styles.bannerBtn, { backgroundColor: palette.gold }]}>
+            <Pressable
+              onPress={onOpenSettings}
+              style={[styles.bannerBtn, { backgroundColor: palette.gold }]}
+            >
               <Text style={[styles.bannerBtnText, { color: palette.textOnAccent }]}>ATUR</Text>
             </Pressable>
-            <Pressable onPress={dismissBanner} style={styles.bannerClose}>
-              <PixelIcon name="close" size={14} color={palette.textMuted} />
+            <Pressable
+              onPress={dismissBanner}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup pesan saldo awal"
+              style={styles.bannerClose}
+            >
+              <PixelIcon name="close" size={16} color={palette.textMuted} />
             </Pressable>
           </View>
         </View>
       ) : null}
 
-      {/* Horizontal Wallet Cards */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.walletStrip}
-      >
+      {/* Horizontal Wallet Cards — PagerSafeHorizontalScroll fixes Android PagerView conflict */}
+      <PagerSafeHorizontalScroll contentContainerStyle={styles.walletStrip}>
         {activeWallets.map((w) => {
           const active = selectedWalletId === w.id;
           return (
             <Pressable
               key={w.id}
               onPress={() => setSelectedWalletId((prev) => (prev === w.id ? null : w.id))}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
               style={[
                 styles.walletCard,
                 {
@@ -336,6 +369,8 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
 
         <Pressable
           onPress={onOpenSettings}
+          accessibilityRole="button"
+          accessibilityLabel="Tambah atau kelola dompet"
           style={[
             styles.walletCard,
             styles.addWalletCard,
@@ -345,7 +380,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           <PixelIcon name="plus" size={16} color={palette.gold} />
           <Text style={[styles.addWalletText, { color: palette.gold }]}>DOMPET</Text>
         </Pressable>
-      </ScrollView>
+      </PagerSafeHorizontalScroll>
 
       {/* Active Drilldown from Summary */}
       {drilldown ? (
@@ -353,8 +388,14 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           <Text style={[styles.drilldownText, { color: palette.gold }]} numberOfLines={1}>
             Filter: {drilldown.label ?? 'Kategori'}
           </Text>
-          <Pressable onPress={() => setDrilldown(null)} style={styles.drilldownClear}>
-            <PixelIcon name="close" size={14} color={palette.gold} />
+          <Pressable
+            onPress={() => setDrilldown(null)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Hapus filter kategori"
+            style={styles.drilldownClear}
+          >
+            <PixelIcon name="close" size={16} color={palette.gold} />
           </Pressable>
         </View>
       ) : null}
@@ -367,16 +408,23 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           onChangeText={setSearchQuery}
           placeholder="Cari catatan, kategori, dompet..."
           placeholderTextColor={palette.textMuted}
+          returnKeyType="search"
           style={[styles.searchInput, { color: palette.text }]}
         />
         {searchQuery ? (
-          <Pressable onPress={() => setSearchQuery('')}>
-            <PixelIcon name="close" size={15} color={palette.textMuted} />
+          <Pressable
+            onPress={() => setSearchQuery('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Hapus teks pencarian"
+            style={styles.searchClearBtn}
+          >
+            <PixelIcon name="close" size={16} color={palette.textMuted} />
           </Pressable>
         ) : null}
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+      <PagerSafeHorizontalScroll contentContainerStyle={styles.filterRow}>
         {(
           [
             { key: 'all', label: 'Semua' },
@@ -393,7 +441,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             onPress={() => setTypeFilter(item.key)}
           />
         ))}
-      </ScrollView>
+      </PagerSafeHorizontalScroll>
     </View>
   );
 
@@ -405,6 +453,8 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         ListHeaderComponent={listHeader}
         contentContainerStyle={styles.listContent}
         stickySectionHeadersEnabled={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         renderSectionHeader={({ section }) => (
           <View style={styles.dayHeader}>
             <Text style={[styles.dayHeaderTitle, { color: palette.textMuted }]}>{section.title}</Text>
@@ -508,184 +558,214 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             <Text style={[styles.emptyDesc, { color: palette.textMuted }]}>
               {transactions.length === 0
                 ? 'Geser ke tab CATAT untuk mulai mencatat pengeluaran atau pemasukan pertamamu.'
-                : 'Coba ubah kata kunci pencarian atau matikan filter aktif.'}
+                : 'Tidak ada transaksi yang cocok dengan filter atau pencarian aktif.'}
             </Text>
+            {transactions.length > 0 && hasAnyFilter ? (
+              <PixelButton
+                palette={palette}
+                label="RESET FILTER"
+                icon="close"
+                compact
+                backgroundColor={palette.gold}
+                borderColor={palette.borderStrong}
+                textColor={palette.textOnAccent}
+                onPress={resetAllFilters}
+                style={{ marginTop: 6 }}
+              />
+            ) : null}
           </PixelBox>
         }
       />
 
-      {/* Edit / Delete Transaction Modal */}
-      <Modal
+      {/* Edit / Delete Transaction Sheet — Keyboard-aware with Date + Time picker */}
+      <PixelBottomSheet
         visible={editingTx !== null}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setEditingTx(null)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.backdrop}
-        >
-          <Pressable style={styles.backdropTouch} onPress={() => setEditingTx(null)} />
-          <View style={styles.sheetWrap}>
-            <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.sheetContent}>
-              <View style={styles.sheetHeader}>
-                <Text style={[styles.sheetTitle, { color: palette.gold }]}>EDIT TRANSAKSI</Text>
-                <Pressable onPress={() => setEditingTx(null)} style={styles.sheetClose}>
-                  <PixelIcon name="close" size={18} color={palette.textMuted} />
-                </Pressable>
-              </View>
-
-              <ScrollView style={styles.editScroll} contentContainerStyle={{ gap: 8 }}>
-                {/* Type Selector */}
-                <View style={styles.editTypeRow}>
-                  {(['expense', 'income', 'transfer'] as const).map((t) => (
-                    <PixelChip
-                      key={t}
-                      palette={palette}
-                      label={t === 'expense' ? 'Keluar' : t === 'income' ? 'Masuk' : 'Pindah'}
-                      active={editType === t}
-                      onPress={() => {
-                        if (t === editType) return;
-                        setEditType(t);
-                        if (t === 'transfer') {
-                          setEditCategoryId(null);
-                          if (!editToWalletId || editToWalletId === editWalletId) {
-                            const alt = editableWallets.find((w) => w.id !== editWalletId);
-                            setEditToWalletId(alt?.id ?? null);
-                          }
-                        } else {
-                          const firstCat = categories.find((c) => c.type === t && !c.isArchived);
-                          setEditCategoryId(firstCat?.id ?? null);
-                        }
-                      }}
-                    />
-                  ))}
-                </View>
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>NOMINAL (RUPIAH)</Text>
-                <TextInput
-                  value={editAmountText}
-                  onChangeText={setEditAmountText}
-                  keyboardType="number-pad"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
-                  {editType === 'transfer' ? 'DOMPET ASAL' : 'DOMPET'}
-                </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipList}>
-                  {editableWallets.map((w) => (
-                    <PixelChip
-                      key={w.id}
-                      palette={palette}
-                      label={w.isArchived ? `${w.name} (Arsip)` : w.name}
-                      icon={w.iconKey}
-                      active={editWalletId === w.id}
-                      onPress={() => setEditWalletId(w.id)}
-                    />
-                  ))}
-                </ScrollView>
-
-                {editType === 'transfer' ? (
-                  <>
-                    <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>DOMPET TUJUAN</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipList}>
-                      {editableWallets.map((w) => (
-                        <PixelChip
-                          key={w.id}
-                          palette={palette}
-                          label={w.isArchived ? `${w.name} (Arsip)` : w.name}
-                          icon={w.iconKey}
-                          active={editToWalletId === w.id}
-                          onPress={() => setEditToWalletId(w.id)}
-                        />
-                      ))}
-                    </ScrollView>
-
-                    <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>BIAYA ADMIN (RUPIAH)</Text>
-                    <TextInput
-                      value={editAdminFeeText}
-                      onChangeText={setEditAdminFeeText}
-                      keyboardType="number-pad"
-                      placeholder="0"
-                      placeholderTextColor={palette.textMuted}
-                      style={[
-                        styles.input,
-                        { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                      ]}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>KATEGORI</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipList}>
-                      {editableCategories.map((c) => (
-                        <PixelChip
-                          key={c.id}
-                          palette={palette}
-                          label={c.isArchived ? `${c.name} (Arsip)` : c.name}
-                          icon={c.iconKey}
-                          active={editCategoryId === c.id}
-                          onPress={() => setEditCategoryId(c.id)}
-                        />
-                      ))}
-                    </ScrollView>
-                  </>
-                )}
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>CATATAN</Text>
-                <TextInput
-                  value={editNote}
-                  onChangeText={setEditNote}
-                  placeholder="Catatan opsional"
-                  placeholderTextColor={palette.textMuted}
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>TANGGAL (YYYY-MM-DD)</Text>
-                <TextInput
-                  value={editDateText}
-                  onChangeText={setEditDateText}
-                  keyboardType="numbers-and-punctuation"
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
-              </ScrollView>
-
-              <View style={styles.editActions}>
-                <PixelButton
-                  palette={palette}
-                  label="HAPUS"
-                  icon="trash"
-                  backgroundColor={palette.expense}
-                  borderColor={palette.expenseBorder}
-                  textColor="#FFFFFF"
-                  onPress={handleDeleteEdit}
-                  style={{ flex: 1 }}
-                />
-                <PixelButton
-                  palette={palette}
-                  label="SIMPAN"
-                  icon="check"
-                  backgroundColor={palette.income}
-                  borderColor={palette.incomeBorder}
-                  textColor="#FFFFFF"
-                  onPress={handleSaveEdit}
-                  style={{ flex: 1.5 }}
-                />
-              </View>
-            </PixelBox>
+        palette={palette}
+        title="EDIT TRANSAKSI"
+        onClose={() => setEditingTx(null)}
+        footer={
+          <View style={styles.editActions}>
+            <PixelButton
+              palette={palette}
+              label="HAPUS"
+              icon="trash"
+              backgroundColor={palette.expense}
+              borderColor={palette.expenseBorder}
+              textColor={palette.onExpense}
+              onPress={handleDeleteEdit}
+              style={{ flex: 1 }}
+            />
+            <PixelButton
+              palette={palette}
+              label="SIMPAN"
+              icon="check"
+              backgroundColor={palette.income}
+              borderColor={palette.incomeBorder}
+              textColor={palette.onIncome}
+              onPress={handleSaveEdit}
+              style={{ flex: 1.5 }}
+            />
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        }
+      >
+        <View style={styles.editTypeRow}>
+          {(['expense', 'income', 'transfer'] as const).map((t) => (
+            <PixelChip
+              key={t}
+              palette={palette}
+              label={t === 'expense' ? 'Keluar' : t === 'income' ? 'Masuk' : 'Pindah'}
+              active={editType === t}
+              onPress={() => {
+                if (t === editType) return;
+                setEditType(t);
+                if (t === 'transfer') {
+                  setEditCategoryId(null);
+                  if (!editToWalletId || editToWalletId === editWalletId) {
+                    const alt = editableWallets.find((w) => w.id !== editWalletId);
+                    setEditToWalletId(alt?.id ?? null);
+                  }
+                } else {
+                  const firstCat = categories.find((c) => c.type === t && !c.isArchived);
+                  setEditCategoryId(firstCat?.id ?? null);
+                }
+              }}
+            />
+          ))}
+        </View>
+
+        <View style={styles.fieldRowBetween}>
+          <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>NOMINAL (RUPIAH)</Text>
+          {parsedEditAmount > 0 ? (
+            <Text style={[styles.previewAmt, { color: palette.gold }]}>
+              = {formatRupiah(parsedEditAmount)}
+            </Text>
+          ) : null}
+        </View>
+        <TextInput
+          value={editAmountText}
+          onChangeText={setEditAmountText}
+          keyboardType="number-pad"
+          style={[
+            styles.input,
+            { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+          ]}
+        />
+
+        <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
+          {editType === 'transfer' ? 'DOMPET ASAL' : 'DOMPET'}
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chipList}
+        >
+          {editableWallets.map((w) => (
+            <PixelChip
+              key={w.id}
+              palette={palette}
+              label={w.isArchived ? `${w.name} (Arsip)` : w.name}
+              icon={w.iconKey}
+              active={editWalletId === w.id}
+              onPress={() => {
+                setEditWalletId(w.id);
+                if (editType === 'transfer' && w.id === editToWalletId) {
+                  const alt = editableWallets.find((x) => x.id !== w.id);
+                  setEditToWalletId(alt?.id ?? null);
+                }
+              }}
+            />
+          ))}
+        </ScrollView>
+
+        {editType === 'transfer' ? (
+          <>
+            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>DOMPET TUJUAN</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.chipList}
+            >
+              {editableWallets.map((w) => (
+                <PixelChip
+                  key={w.id}
+                  palette={palette}
+                  label={w.isArchived ? `${w.name} (Arsip)` : w.name}
+                  icon={w.iconKey}
+                  active={editToWalletId === w.id}
+                  onPress={() => {
+                    setEditToWalletId(w.id);
+                    if (w.id === editWalletId) {
+                      const alt = editableWallets.find((x) => x.id !== w.id);
+                      if (alt) setEditWalletId(alt.id);
+                    }
+                  }}
+                />
+              ))}
+            </ScrollView>
+
+            <View style={styles.fieldRowBetween}>
+              <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>BIAYA ADMIN</Text>
+              {parsedEditFee > 0 ? (
+                <Text style={[styles.previewAmt, { color: palette.gold }]}>
+                  = {formatRupiah(parsedEditFee)}
+                </Text>
+              ) : null}
+            </View>
+            <TextInput
+              value={editAdminFeeText}
+              onChangeText={setEditAdminFeeText}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={palette.textMuted}
+              style={[
+                styles.input,
+                { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+              ]}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>KATEGORI</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.chipList}
+            >
+              {editableCategories.map((c) => (
+                <PixelChip
+                  key={c.id}
+                  palette={palette}
+                  label={c.isArchived ? `${c.name} (Arsip)` : c.name}
+                  icon={c.iconKey}
+                  active={editCategoryId === c.id}
+                  onPress={() => setEditCategoryId(c.id)}
+                />
+              ))}
+            </ScrollView>
+          </>
+        )}
+
+        <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>CATATAN</Text>
+        <TextInput
+          value={editNote}
+          onChangeText={setEditNote}
+          placeholder="Catatan opsional"
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.input,
+            { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
+          ]}
+        />
+
+        <DateTimePickerField
+          palette={palette}
+          valueMs={editOccurredAt}
+          onChangeMs={setEditOccurredAt}
+        />
+      </PixelBottomSheet>
     </View>
   );
 }
@@ -719,19 +799,20 @@ const styles = StyleSheet.create({
   eyeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     borderWidth: 2,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    minHeight: 38,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   eyeText: {
     fontFamily: FONTS.pixel,
-    fontSize: 9,
+    fontSize: 9.5,
   },
   totalBalanceNum: {
     fontFamily: FONTS.display,
-    fontSize: 42,
-    lineHeight: 46,
+    fontSize: 40,
+    lineHeight: 44,
     fontVariant: ['tabular-nums'],
   },
   banner: {
@@ -745,7 +826,7 @@ const styles = StyleSheet.create({
   bannerText: {
     flex: 1,
     fontFamily: FONTS.body,
-    fontSize: 12,
+    fontSize: 12.5,
   },
   bannerActions: {
     flexDirection: 'row',
@@ -753,25 +834,31 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   bannerBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   bannerBtnText: {
     fontFamily: FONTS.pixelBold,
-    fontSize: 9.5,
+    fontSize: 10,
   },
   bannerClose: {
-    padding: 4,
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   walletStrip: {
     gap: 8,
     paddingVertical: 2,
+    paddingRight: 12,
   },
   walletCard: {
     borderWidth: 2,
     paddingHorizontal: 11,
     paddingVertical: 9,
     minWidth: 118,
+    minHeight: 54,
     gap: 4,
   },
   walletCardTop: {
@@ -781,7 +868,7 @@ const styles = StyleSheet.create({
   },
   walletCardName: {
     fontFamily: FONTS.bodyBold,
-    fontSize: 12,
+    fontSize: 12.5,
     maxWidth: 96,
   },
   walletCardBal: {
@@ -790,7 +877,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   addWalletCard: {
-    minWidth: 88,
+    minWidth: 92,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -803,7 +890,8 @@ const styles = StyleSheet.create({
   drilldownBar: {
     borderWidth: 2,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 6,
+    minHeight: 42,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -814,12 +902,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   drilldownClear: {
-    padding: 4,
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   searchBox: {
     borderWidth: 2,
-    paddingHorizontal: 10,
-    minHeight: 44,
+    paddingLeft: 10,
+    paddingRight: 4,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -830,8 +922,15 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     paddingVertical: 8,
   },
+  searchClearBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   filterRow: {
-    gap: 7,
+    gap: 8,
+    paddingRight: 12,
   },
   dayHeader: {
     flexDirection: 'row',
@@ -853,14 +952,15 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     paddingHorizontal: 10,
     paddingVertical: 10,
+    minHeight: 58,
     marginBottom: 7,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   txIconBox: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -898,52 +998,34 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 19,
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(8, 6, 16, 0.72)',
-    justifyContent: 'flex-end',
-  },
-  backdropTouch: {
-    flex: 1,
-  },
-  sheetWrap: {
-    padding: 14,
-  },
-  sheetContent: {
-    padding: 14,
-    gap: 8,
-    maxHeight: '88%',
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  sheetTitle: {
-    fontFamily: FONTS.pixelBold,
-    fontSize: 12,
-  },
-  sheetClose: {
-    padding: 6,
-  },
-  editScroll: {
-    maxHeight: 380,
-  },
   editTypeRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
   },
   chipList: {
     gap: 6,
     paddingVertical: 2,
   },
-  fieldLabel: {
-    fontFamily: FONTS.pixel,
-    fontSize: 9.5,
+  fieldRowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginTop: 4,
+  },
+  fieldLabel: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
+    marginTop: 4,
+  },
+  previewAmt: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   input: {
     borderWidth: 2,
+    minHeight: 48,
     paddingHorizontal: 11,
     paddingVertical: 9,
     fontFamily: FONTS.body,
@@ -952,6 +1034,5 @@ const styles = StyleSheet.create({
   editActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 10,
   },
 });

@@ -4,7 +4,7 @@ import { PixelIcon } from '../theme/icons';
 import { PixelPalette } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
-export const NAV_TABS = ['CATAT', 'RIWAYAT', 'RINGKAS'] as const;
+export const NAV_TABS = ['CATAT', 'RIWAYAT', 'RINGKASAN'] as const;
 
 interface TopNavBarProps {
   palette: PixelPalette;
@@ -85,18 +85,19 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 2,
     flex: 1,
+    marginRight: 6,
   },
   tabBtn: {
     minHeight: 48,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     justifyContent: 'center',
     alignItems: 'center',
   },
   tabText: {
-    fontSize: 11.5,
-    letterSpacing: 0.4,
+    fontSize: 10.5,
+    letterSpacing: 0.2,
   },
   underline: {
     marginTop: 4,
@@ -104,8 +105,8 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   settingsBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',

@@ -10,6 +10,7 @@ interface PixelChipProps {
   active?: boolean;
   icon?: string;
   activeColor?: string;
+  activeTextColor?: string;
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
 }
@@ -20,16 +21,18 @@ export function PixelChip({
   active = false,
   icon,
   activeColor,
+  activeTextColor,
   onPress,
   style,
 }: PixelChipProps) {
   const bg = active ? (activeColor ?? palette.gold) : palette.surfaceAlt;
   const border = active ? palette.borderStrong : palette.border;
-  const fg = active ? palette.textOnAccent : palette.text;
+  const fg = active ? (activeTextColor ?? palette.textOnAccent) : palette.text;
 
   return (
     <Pressable
       onPress={onPress}
+      hitSlop={4}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
@@ -52,9 +55,9 @@ export function PixelChip({
 
 const styles = StyleSheet.create({
   chip: {
-    minHeight: 38,
+    minHeight: 42,
     paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderWidth: 2,
     borderRadius: 0,
     flexDirection: 'row',

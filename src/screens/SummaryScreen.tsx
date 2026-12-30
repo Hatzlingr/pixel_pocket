@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  AppState,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { PixelBar } from '../components/PixelBar';
 import { PixelBox } from '../components/PixelBox';
 import { PixelChip } from '../components/PixelChip';
@@ -13,12 +21,20 @@ import { FONTS } from '../theme/typography';
 
 interface SummaryScreenProps {
   onJumpToHistory: () => void;
-  onOpenSettings: () => void;
+  onOpenCycleSettings: () => void;
 }
 
-export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreenProps) {
+function computeStatFontSize(formatted: string): number {
+  const len = formatted.length;
+  if (len <= 11) return 28;
+  if (len <= 14) return 22;
+  return 18;
+}
+
+export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryScreenProps) {
   const { palette, snapshot, setDrilldown } = useAppStore();
   const { settings, transactions, categories } = snapshot;
+  const { fontScale } = useWindowDimensions();
 
   const [monthOffset, setMonthOffset] = useState(0);
   const [breakdownTab, setBreakdownTab] = useState<'expense' | 'income'>('expense');
@@ -41,6 +57,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
     const [y, m, d] = todayKey.split('-').map(Number);
     return new Date(y, m - 1, d, 12, 0, 0, 0);
   }, [todayKey]);
+
   const range = useMemo(
     () => getCycleRange(now, settings.cycleStartDay, monthOffset),
     [now, settings.cycleStartDay, monthOffset],
@@ -55,10 +72,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
     [transactions, categories, range],
   );
 
-  const streak = useMemo(
-    () => calculateLoggingStreak(transactions, now),
-    [transactions, now],
-  );
+  const streak = useMemo(() => calculateLoggingStreak(transactions, now), [transactions, now]);
 
   const healthBar = useMemo(
     () => calculateCycleHealthBar(summary.totalIncome, summary.totalExpense),
@@ -73,6 +87,17 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
         : healthBar.status === 'low'
           ? palette.expense
           : palette.textMuted;
+
+  const hpStatusText =
+    healthBar.status === 'neutral'
+      ? 'BELUM ADA PEMASUKAN'
+      : summary.netCashflow < 0
+        ? 'DEFISIT'
+        : `${healthBar.percent}% TERSISA`;
+
+  const incomeStr = `+${formatRupiah(summary.totalIncome)}`;
+  const expenseStr = `-${formatRupiah(summary.totalExpense)}`;
+  const stackStats = fontScale > 1.15;
 
   const activeList =
     breakdownTab === 'expense' ? summary.expenseBreakdown : summary.incomeBreakdown;
@@ -98,13 +123,16 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
           onPress={() => setMonthOffset((prev) => prev - 1)}
           accessibilityRole="button"
           accessibilityLabel="Siklus sebelumnya"
-          style={[styles.cycleNavBtn, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
+          style={[
+            styles.cycleNavBtn,
+            { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+          ]}
         >
           <PixelIcon name="chevron-left" size={18} color={palette.text} />
         </Pressable>
 
         <Pressable
-          onPress={monthOffset !== 0 ? () => setMonthOffset(0) : onOpenSettings}
+          onPress={monthOffset !== 0 ? () => setMonthOffset(0) : onOpenCycleSettings}
           accessibilityRole="button"
           style={styles.cycleCenter}
         >
@@ -113,7 +141,9 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
           </Text>
           <Text style={[styles.cycleHint, { color: palette.textMuted }]}>
             {monthOffset !== 0
-              ? 'Tap untuk kembali ke siklus saat ini'
+              ? monthOffset > 0
+                ? 'Siklus mendatang · Tap kembali'
+                : 'Tap untuk kembali ke siklus saat ini'
               : `Siklus mulai tgl ${settings.cycleStartDay} · Tap ubah`}
           </Text>
         </Pressable>
@@ -122,25 +152,58 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
           onPress={() => setMonthOffset((prev) => prev + 1)}
           accessibilityRole="button"
           accessibilityLabel="Siklus berikutnya"
-          style={[styles.cycleNavBtn, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
+          style={[
+            styles.cycleNavBtn,
+            { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+          ]}
         >
           <PixelIcon name="chevron-right" size={18} color={palette.text} />
         </Pressable>
       </PixelBox>
 
       {/* Core Cashflow Summary */}
-      <View style={styles.pairRow}>
-        <PixelBox palette={palette} borderColor={palette.income} style={{ flex: 1 }} contentStyle={styles.statCard}>
+      <View style={[styles.pairRow, stackStats && styles.pairColumn]}>
+        <PixelBox
+          palette={palette}
+          borderColor={palette.income}
+          style={stackStats ? undefined : { flex: 1 }}
+          contentStyle={styles.statCard}
+        >
           <Text style={[styles.statLabel, { color: palette.textMuted }]}>PEMASUKAN</Text>
-          <Text style={[styles.statValue, { color: palette.income }]} numberOfLines={1} adjustsFontSizeToFit>
-            +{formatRupiah(summary.totalIncome)}
+          <Text
+            style={[
+              styles.statValue,
+              {
+                color: palette.income,
+                fontSize: computeStatFontSize(incomeStr),
+                lineHeight: computeStatFontSize(incomeStr) + 4,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {incomeStr}
           </Text>
         </PixelBox>
 
-        <PixelBox palette={palette} borderColor={palette.expense} style={{ flex: 1 }} contentStyle={styles.statCard}>
+        <PixelBox
+          palette={palette}
+          borderColor={palette.expense}
+          style={stackStats ? undefined : { flex: 1 }}
+          contentStyle={styles.statCard}
+        >
           <Text style={[styles.statLabel, { color: palette.textMuted }]}>PENGELUARAN</Text>
-          <Text style={[styles.statValue, { color: palette.expense }]} numberOfLines={1} adjustsFontSizeToFit>
-            -{formatRupiah(summary.totalExpense)}
+          <Text
+            style={[
+              styles.statValue,
+              {
+                color: palette.expense,
+                fontSize: computeStatFontSize(expenseStr),
+                lineHeight: computeStatFontSize(expenseStr) + 4,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {expenseStr}
           </Text>
         </PixelBox>
       </View>
@@ -172,7 +235,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
               <View style={[styles.flameBadge, { backgroundColor: palette.inset, borderColor: palette.gold }]}>
                 <PixelIcon name="flame" size={18} color={palette.gold} />
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.streakTitle, { color: palette.gold }]}>
                   STREAK {streak.currentStreak} HARI
                 </Text>
@@ -191,11 +254,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
           <View style={[styles.hpSection, { borderTopColor: palette.border }]}>
             <View style={styles.hpTop}>
               <Text style={[styles.hpLabel, { color: palette.text }]}>HP KAS SIKLUS</Text>
-              <Text style={[styles.hpStatus, { color: healthColor }]}>
-                {healthBar.status === 'neutral'
-                  ? 'BELUM ADA PEMASUKAN'
-                  : `${healthBar.percent}% TERSISA`}
-              </Text>
+              <Text style={[styles.hpStatus, { color: healthColor }]}>{hpStatusText}</Text>
             </View>
             <PixelBar
               palette={palette}
@@ -217,6 +276,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
             label="Keluar"
             active={breakdownTab === 'expense'}
             activeColor={palette.expense}
+            activeTextColor={palette.onExpense}
             onPress={() => setBreakdownTab('expense')}
           />
           <PixelChip
@@ -224,6 +284,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
             label="Masuk"
             active={breakdownTab === 'income'}
             activeColor={palette.income}
+            activeTextColor={palette.onIncome}
             onPress={() => setBreakdownTab('income')}
           />
         </View>
@@ -241,9 +302,15 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
             <Pressable
               key={item.categoryId}
               onPress={() => handleCategoryPress(item.categoryId, item.name)}
-              style={[
+              accessibilityRole="button"
+              accessibilityLabel={`Lihat riwayat ${item.name}`}
+              style={({ pressed }) => [
                 styles.catRow,
-                idx < activeList.length - 1 && { borderBottomWidth: 2, borderBottomColor: palette.border },
+                pressed && { backgroundColor: palette.surfaceAlt },
+                idx < activeList.length - 1 && {
+                  borderBottomWidth: 2,
+                  borderBottomColor: palette.border,
+                },
               ]}
             >
               <View style={styles.catRowTop}>
@@ -260,6 +327,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenSettings }: SummaryScreen
                   <Text style={[styles.catPct, { color: palette.textMuted }]}>
                     {item.percentage}%
                   </Text>
+                  <PixelIcon name="chevron-right" size={14} color={palette.textMuted} />
                 </View>
               </View>
               <PixelBar
@@ -295,8 +363,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cycleNavBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -304,6 +372,8 @@ const styles = StyleSheet.create({
   cycleCenter: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
     gap: 2,
   },
   cycleLabel: {
@@ -312,29 +382,31 @@ const styles = StyleSheet.create({
   },
   cycleHint: {
     fontFamily: FONTS.body,
-    fontSize: 11,
+    fontSize: 11.5,
   },
   pairRow: {
     flexDirection: 'row',
     gap: 10,
+  },
+  pairColumn: {
+    flexDirection: 'column',
   },
   statCard: {
     padding: 12,
     gap: 4,
   },
   statLabel: {
-    fontFamily: FONTS.pixel,
-    fontSize: 9,
+    fontFamily: FONTS.bodyBold,
+    fontSize: 10.5,
+    letterSpacing: 0.4,
   },
   statValue: {
     fontFamily: FONTS.display,
-    fontSize: 28,
-    lineHeight: 32,
     fontVariant: ['tabular-nums'],
   },
   netRow: {
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -365,8 +437,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   flameBadge: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -377,7 +449,7 @@ const styles = StyleSheet.create({
   },
   streakSub: {
     fontFamily: FONTS.body,
-    fontSize: 11.5,
+    fontSize: 12,
     marginTop: 2,
   },
   bestBadge: {
@@ -387,7 +459,7 @@ const styles = StyleSheet.create({
   },
   bestText: {
     fontFamily: FONTS.pixel,
-    fontSize: 9.5,
+    fontSize: 10,
   },
   hpSection: {
     borderTopWidth: 2,
@@ -419,14 +491,15 @@ const styles = StyleSheet.create({
   },
   tabPair: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
   },
   catListCard: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 6,
     paddingVertical: 4,
   },
   catRow: {
-    paddingVertical: 11,
+    paddingHorizontal: 8,
+    paddingVertical: 12,
     gap: 7,
   },
   catRowTop: {
@@ -447,7 +520,7 @@ const styles = StyleSheet.create({
   },
   catAmountWrap: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: 6,
   },
   catAmount: {
@@ -457,8 +530,8 @@ const styles = StyleSheet.create({
   },
   catPct: {
     fontFamily: FONTS.pixel,
-    fontSize: 9.5,
-    minWidth: 36,
+    fontSize: 10,
+    minWidth: 38,
     textAlign: 'right',
   },
   emptyCard: {
