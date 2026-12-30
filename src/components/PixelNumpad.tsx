@@ -18,9 +18,13 @@ const ROWS: NumpadKey[][] = [
   ['000', '0', 'backspace'],
 ];
 
-export function PixelNumpad({ palette, onKey, compact = false }: PixelNumpadProps) {
+export const PixelNumpad = React.memo(function PixelNumpad({
+  palette,
+  onKey,
+  compact = false,
+}: PixelNumpadProps) {
   const gap = compact ? 6 : 8;
-  const keyHeight = compact ? 46 : 50;
+  const keyHeight = compact ? 48 : 52;
 
   return (
     <View style={[styles.grid, { gap }]}>
@@ -35,7 +39,10 @@ export function PixelNumpad({ palette, onKey, compact = false }: PixelNumpadProp
                 onLongPress={key === 'backspace' ? () => onKey('clear') : undefined}
                 accessibilityRole="button"
                 accessibilityLabel={
-                  key === 'backspace' ? 'Hapus satu angka, tekan tahan untuk hapus semua' : key
+                  key === 'backspace' ? 'Hapus satu angka' : key === '000' ? 'Tambah tiga nol' : key
+                }
+                accessibilityHint={
+                  key === 'backspace' ? 'Tekan tahan untuk menghapus semua angka' : undefined
                 }
                 style={styles.keyOuter}
               >
@@ -57,10 +64,7 @@ export function PixelNumpad({ palette, onKey, compact = false }: PixelNumpadProp
                       ]}
                     >
                       {key === 'backspace' ? (
-                        <View style={styles.bsWrap}>
-                          <PixelIcon name="backspace" size={19} color={palette.gold} />
-                          <Text style={[styles.bsHint, { color: palette.textMuted }]}>TAHAN=C</Text>
-                        </View>
+                        <PixelIcon name="backspace" size={22} color={palette.gold} />
                       ) : (
                         <Text
                           style={[
@@ -84,7 +88,7 @@ export function PixelNumpad({ palette, onKey, compact = false }: PixelNumpadProp
       ))}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   grid: {
@@ -111,15 +115,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  bsWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
-  },
-  bsHint: {
-    fontFamily: FONTS.pixel,
-    fontSize: 7,
   },
   keyText: {
     fontFamily: FONTS.pixelBold,

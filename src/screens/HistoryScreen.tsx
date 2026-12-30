@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Pressable,
   ScrollView,
   SectionList,
@@ -25,9 +26,11 @@ import {
   getLocalDayKey,
 } from '../domain/dateFormat';
 import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
-import { Transaction, TransactionType } from '../domain/types';
+import { Category, Transaction, TransactionType, Wallet } from '../domain/types';
+import { useTodayKey } from '../hooks/useTodayKey';
 import { useAppStore } from '../state/AppStore';
 import { PixelIcon } from '../theme/icons';
+import { PixelPalette, resolveSwatchColor } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
 interface HistoryScreenProps {
@@ -48,6 +51,128 @@ interface DaySection {
   data: Transaction[];
 }
 
+const DaySectionHeader = React.memo(function DaySectionHeader({
+  palette,
+  title,
+  dailyNet,
+}: {
+  palette: PixelPalette;
+  title: string;
+  dailyNet: number;
+}) {
+  return (
+    <View style={styles.dayHeader}>
+      <Text style={[styles.dayHeaderTitle, { color: palette.textMuted }]}>{title}</Text>
+      <Text
+        style={[
+          styles.dayHeaderNet,
+          {
+            color:
+              dailyNet > 0
+                ? palette.income
+                : dailyNet < 0
+                  ? palette.expenseText
+                  : palette.textMuted,
+          },
+        ]}
+      >
+        {formatRupiah(dailyNet, { signed: true })}
+      </Text>
+    </View>
+  );
+});
+
+const TransactionRow = React.memo(function TransactionRow({
+  item,
+  palette,
+  fromWallet,
+  toWallet,
+  category,
+  onPress,
+}: {
+  item: Transaction;
+  palette: PixelPalette;
+  fromWallet: Wallet | undefined;
+  toWallet: Wallet | undefined;
+  category: Category | undefined;
+  onPress: (tx: Transaction) => void;
+}) {
+  const isTransfer = item.type === 'transfer';
+  const iconKey = isTransfer ? 'transfer' : (category?.iconKey ?? 'box');
+  const iconColor = isTransfer
+    ? palette.transfer
+    : item.type === 'income'
+      ? palette.income
+      : resolveSwatchColor(category?.colorHex ?? palette.expense, palette.mode);
+
+  const title = item.note
+    ? item.note
+    : isTransfer
+      ? `${fromWallet?.name ?? '?'} → ${toWallet?.name ?? '?'}`
+      : (category?.name ?? 'Transaksi');
+
+  const metaParts: string[] = [];
+  if (isTransfer) {
+    metaParts.push(`${fromWallet?.name ?? '?'} → ${toWallet?.name ?? '?'}`);
+    if (item.adminFee > 0) metaParts.push(`Admin ${formatRupiah(item.adminFee)}`);
+  } else {
+    metaParts.push(category?.name ?? 'Lainnya');
+    metaParts.push(fromWallet?.name ?? '?');
+  }
+  if (fromWallet?.isArchived || toWallet?.isArchived || category?.isArchived) {
+    metaParts.push('Arsip');
+  }
+  metaParts.push(formatTimeOnly(item.occurredAt));
+
+  const amountColor =
+    item.type === 'expense'
+      ? palette.expenseText
+      : item.type === 'income'
+        ? palette.income
+        : palette.transfer;
+
+  const amountStr =
+    item.type === 'expense'
+      ? `-${formatRupiah(item.amount)}`
+      : item.type === 'income'
+        ? `+${formatRupiah(item.amount)}`
+        : `⇄ ${formatRupiah(item.amount)}`;
+
+  const typeLabel =
+    item.type === 'expense' ? 'Pengeluaran' : item.type === 'income' ? 'Pemasukan' : 'Pindah saldo';
+
+  return (
+    <Pressable
+      onPress={() => onPress(item)}
+      accessibilityRole="button"
+      accessibilityLabel={`${typeLabel} ${title}, ${formatRupiah(item.amount)}, ${metaParts.join(', ')}`}
+      accessibilityHint="Tekan untuk mengubah atau menghapus transaksi"
+      style={({ pressed }) => [
+        styles.txRow,
+        {
+          backgroundColor: pressed ? palette.surfaceAlt : palette.surface,
+          borderColor: palette.border,
+        },
+      ]}
+    >
+      <View style={[styles.txIconBox, { backgroundColor: palette.inset, borderColor: palette.border }]}>
+        <PixelIcon name={iconKey} size={18} color={iconColor} />
+      </View>
+      <View style={styles.txInfo}>
+        <Text style={[styles.txTitle, { color: palette.text }]} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={[styles.txMeta, { color: palette.textMuted }]} numberOfLines={1}>
+          {metaParts.join(' · ')}
+        </Text>
+      </View>
+      <Text style={[styles.txAmount, { color: amountColor }]} numberOfLines={1}>
+        {amountStr}
+      </Text>
+    </Pressable>
+  );
+});
+
 export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   const {
     palette,
@@ -56,11 +181,17 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     activeTotalBalance,
     repo,
     refresh,
+    updateSettings,
     drilldown,
     setDrilldown,
     showPopup,
   } = useAppStore();
   const { settings, wallets, categories, transactions } = snapshot;
+  const todayKey = useTodayKey(snapshot);
+  const now = useMemo(() => {
+    const [y, m, d] = todayKey.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0, 0);
+  }, [todayKey]);
 
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -125,9 +256,11 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   };
 
   const openCustomDateSheet = () => {
-    setDraftRangeMode(customRangeMode);
-    setDraftStartMs(customStartMs);
-    setDraftEndMs(customEndMs);
+    Keyboard.dismiss();
+    const todayStart = startOfLocalDayMs(now);
+    setDraftRangeMode(dateFilter === 'custom' ? customRangeMode : 'single');
+    setDraftStartMs(dateFilter === 'custom' ? customStartMs : todayStart);
+    setDraftEndMs(dateFilter === 'custom' ? customEndMs : todayStart);
     setDateSheetOpen(true);
   };
 
@@ -149,7 +282,6 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
 
   const activeDateBounds = useMemo<{ startMs: number; endMs: number } | null>(() => {
     if (dateFilter === 'all') return null;
-    const now = new Date();
     const todayStart = startOfLocalDayMs(now);
     const tomorrowStart = new Date(
       now.getFullYear(),
@@ -191,15 +323,15 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       0,
     ).getTime();
     return { startMs: customStartMs, endMs: endExclusive };
-  }, [dateFilter, settings.cycleStartDay, customStartMs, customEndMs]);
+  }, [dateFilter, now, settings.cycleStartDay, customStartMs, customEndMs]);
 
   const customDateChipLabel = useMemo(() => {
     if (dateFilter !== 'custom') return 'Pilih Tanggal';
     if (customRangeMode === 'single' || getLocalDayKey(customStartMs) === getLocalDayKey(customEndMs)) {
-      return formatShortDate(customStartMs);
+      return formatShortDate(customStartMs, now);
     }
-    return `${formatShortDate(customStartMs)} – ${formatShortDate(customEndMs)}`;
-  }, [dateFilter, customRangeMode, customStartMs, customEndMs]);
+    return `${formatShortDate(customStartMs, now)} – ${formatShortDate(customEndMs, now)}`;
+  }, [dateFilter, customRangeMode, customStartMs, customEndMs, now]);
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -239,7 +371,6 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   }, [transactions, selectedWalletId, typeFilter, activeDateBounds, drilldown, searchQuery, walletMap, categoryMap]);
 
   const sections = useMemo<DaySection[]>(() => {
-    const now = new Date();
     const groups = new Map<string, Transaction[]>();
 
     for (const tx of filteredTransactions) {
@@ -262,19 +393,18 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       });
     }
     return result;
-  }, [filteredTransactions]);
+  }, [filteredTransactions, now]);
 
   const toggleHideBalances = () => {
-    repo.updateSettings({ hideBalances: !settings.hideBalances });
-    refresh();
+    updateSettings({ hideBalances: !settings.hideBalances });
   };
 
   const dismissBanner = () => {
-    repo.updateSettings({ initialBalanceBannerDismissed: true });
-    refresh();
+    updateSettings({ initialBalanceBannerDismissed: true });
   };
 
-  const openEditModal = (tx: Transaction) => {
+  const openEditModal = useCallback((tx: Transaction) => {
+    Keyboard.dismiss();
     setEditingTx(tx);
     setEditType(tx.type);
     setEditAmountText(String(tx.amount));
@@ -284,7 +414,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     setEditCategoryId(tx.categoryId);
     setEditNote(tx.note ?? '');
     setEditOccurredAt(tx.occurredAt);
-  };
+  }, []);
 
   const parsedEditAmount = useMemo(() => {
     const c = editAmountText.replace(/[^\d]/g, '');
@@ -405,7 +535,12 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             </Text>
           </Pressable>
         </View>
-        <Text style={[styles.totalBalanceNum, { color: palette.gold }]} numberOfLines={1}>
+        <Text
+          style={[styles.totalBalanceNum, { color: palette.gold }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.65}
+        >
           {formatRupiah(activeTotalBalance, { masked: settings.hideBalances })}
         </Text>
       </PixelBox>
@@ -424,13 +559,16 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           <View style={styles.bannerActions}>
             <Pressable
               onPress={onOpenSettings}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="Atur saldo awal di pengaturan"
               style={[styles.bannerBtn, { backgroundColor: palette.gold }]}
             >
               <Text style={[styles.bannerBtnText, { color: palette.textOnAccent }]}>ATUR</Text>
             </Pressable>
             <Pressable
               onPress={dismissBanner}
-              hitSlop={8}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Tutup pesan saldo awal"
               style={styles.bannerClose}
@@ -445,11 +583,15 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       <PagerSafeHorizontalScroll contentContainerStyle={styles.walletStrip}>
         {activeWallets.map((w) => {
           const active = selectedWalletId === w.id;
+          const balStr = formatRupiah(walletBalances.get(w.id) ?? 0, {
+            masked: settings.hideBalances,
+          });
           return (
             <Pressable
               key={w.id}
               onPress={() => setSelectedWalletId((prev) => (prev === w.id ? null : w.id))}
               accessibilityRole="button"
+              accessibilityLabel={`Filter dompet ${w.name}, saldo ${balStr}`}
               accessibilityState={{ selected: active }}
               style={[
                 styles.walletCard,
@@ -460,15 +602,17 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
               ]}
             >
               <View style={styles.walletCardTop}>
-                <PixelIcon name={w.iconKey} size={15} color={w.colorHex} />
+                <PixelIcon
+                  name={w.iconKey}
+                  size={15}
+                  color={resolveSwatchColor(w.colorHex, palette.mode)}
+                />
                 <Text style={[styles.walletCardName, { color: palette.text }]} numberOfLines={1}>
                   {w.name}
                 </Text>
               </View>
               <Text style={[styles.walletCardBal, { color: palette.gold }]} numberOfLines={1}>
-                {formatRupiah(walletBalances.get(w.id) ?? 0, {
-                  masked: settings.hideBalances,
-                })}
+                {balStr}
               </Text>
             </Pressable>
           );
@@ -513,6 +657,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         <TextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
+          accessibilityLabel="Cari transaksi berdasarkan catatan, kategori, atau dompet"
           placeholder="Cari catatan, kategori, dompet..."
           placeholderTextColor={palette.textMuted}
           returnKeyType="search"
@@ -594,99 +739,18 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         renderSectionHeader={({ section }) => (
-          <View style={styles.dayHeader}>
-            <Text style={[styles.dayHeaderTitle, { color: palette.textMuted }]}>{section.title}</Text>
-            <Text
-              style={[
-                styles.dayHeaderNet,
-                {
-                  color:
-                    section.dailyNet > 0
-                      ? palette.income
-                      : section.dailyNet < 0
-                        ? palette.expense
-                        : palette.textMuted,
-                },
-              ]}
-            >
-              {formatRupiah(section.dailyNet, { signed: true })}
-            </Text>
-          </View>
+          <DaySectionHeader palette={palette} title={section.title} dailyNet={section.dailyNet} />
         )}
-        renderItem={({ item }) => {
-          const fromWallet = walletMap.get(item.walletId);
-          const toWallet = item.toWalletId ? walletMap.get(item.toWalletId) : undefined;
-          const category = item.categoryId ? categoryMap.get(item.categoryId) : undefined;
-
-          const isTransfer = item.type === 'transfer';
-          const iconKey = isTransfer ? 'transfer' : (category?.iconKey ?? 'box');
-          const iconColor = isTransfer
-            ? palette.transfer
-            : item.type === 'income'
-              ? palette.income
-              : (category?.colorHex ?? palette.expense);
-
-          const title = item.note
-            ? item.note
-            : isTransfer
-              ? `${fromWallet?.name ?? '?'} → ${toWallet?.name ?? '?'}`
-              : (category?.name ?? 'Transaksi');
-
-          const metaParts: string[] = [];
-          if (isTransfer) {
-            metaParts.push(`${fromWallet?.name ?? '?'} → ${toWallet?.name ?? '?'}`);
-            if (item.adminFee > 0) metaParts.push(`Admin ${formatRupiah(item.adminFee)}`);
-          } else {
-            metaParts.push(category?.name ?? 'Lainnya');
-            metaParts.push(fromWallet?.name ?? '?');
-          }
-          if (fromWallet?.isArchived || toWallet?.isArchived || category?.isArchived) {
-            metaParts.push('Arsip');
-          }
-          metaParts.push(formatTimeOnly(item.occurredAt));
-
-          const amountColor =
-            item.type === 'expense'
-              ? palette.expense
-              : item.type === 'income'
-                ? palette.income
-                : palette.transfer;
-
-          const amountStr =
-            item.type === 'expense'
-              ? `-${formatRupiah(item.amount)}`
-              : item.type === 'income'
-                ? `+${formatRupiah(item.amount)}`
-                : `⇄ ${formatRupiah(item.amount)}`;
-
-          return (
-            <Pressable
-              onPress={() => openEditModal(item)}
-              style={({ pressed }) => [
-                styles.txRow,
-                {
-                  backgroundColor: pressed ? palette.surfaceAlt : palette.surface,
-                  borderColor: palette.border,
-                },
-              ]}
-            >
-              <View style={[styles.txIconBox, { backgroundColor: palette.inset, borderColor: palette.border }]}>
-                <PixelIcon name={iconKey} size={18} color={iconColor} />
-              </View>
-              <View style={styles.txInfo}>
-                <Text style={[styles.txTitle, { color: palette.text }]} numberOfLines={1}>
-                  {title}
-                </Text>
-                <Text style={[styles.txMeta, { color: palette.textMuted }]} numberOfLines={1}>
-                  {metaParts.join(' · ')}
-                </Text>
-              </View>
-              <Text style={[styles.txAmount, { color: amountColor }]} numberOfLines={1}>
-                {amountStr}
-              </Text>
-            </Pressable>
-          );
-        }}
+        renderItem={({ item }) => (
+          <TransactionRow
+            item={item}
+            palette={palette}
+            fromWallet={walletMap.get(item.walletId)}
+            toWallet={item.toWalletId ? walletMap.get(item.toWalletId) : undefined}
+            category={item.categoryId ? categoryMap.get(item.categoryId) : undefined}
+            onPress={openEditModal}
+          />
+        )}
         ListEmptyComponent={
           <PixelBox palette={palette} contentStyle={styles.emptyBox}>
             <PixelIcon name="coin" size={28} color={palette.textMuted} />
@@ -782,6 +846,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         <TextInput
           value={editAmountText}
           onChangeText={setEditAmountText}
+          accessibilityLabel="Nominal transaksi dalam rupiah"
           keyboardType="number-pad"
           style={[
             styles.input,
@@ -854,6 +919,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             <TextInput
               value={editAdminFeeText}
               onChangeText={setEditAdminFeeText}
+              accessibilityLabel="Biaya admin pindah saldo"
               keyboardType="number-pad"
               placeholder="0"
               placeholderTextColor={palette.textMuted}
@@ -890,6 +956,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         <TextInput
           value={editNote}
           onChangeText={setEditNote}
+          accessibilityLabel="Catatan transaksi"
           placeholder="Catatan opsional"
           placeholderTextColor={palette.textMuted}
           style={[
@@ -1003,7 +1070,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderWidth: 2,
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
@@ -1033,11 +1100,11 @@ const styles = StyleSheet.create({
   bannerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   bannerBtn: {
     paddingHorizontal: 12,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   bannerBtnText: {
@@ -1045,8 +1112,8 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   bannerClose: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1071,7 +1138,8 @@ const styles = StyleSheet.create({
   walletCardName: {
     fontFamily: FONTS.bodyBold,
     fontSize: 12.5,
-    maxWidth: 96,
+    flexShrink: 1,
+    maxWidth: 132,
   },
   walletCardBal: {
     fontFamily: FONTS.pixel,
@@ -1104,8 +1172,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   drilldownClear: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1125,8 +1193,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   searchClearBtn: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

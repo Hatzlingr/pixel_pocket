@@ -1,10 +1,14 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, ScrollViewProps } from 'react-native';
 import { usePagerControl } from './ScreenPager';
+
+const SAFETY_UNLOCK_MS = 300;
 
 // Prevents Android ComposePagerView (react-native-pager-view v9) from stealing horizontal drags
 export function PagerSafeHorizontalScroll({
   children,
+  onLayout,
+  onContentSizeChange,
   onTouchStart,
   onTouchEnd,
   onTouchCancel,
@@ -14,10 +18,28 @@ export function PagerSafeHorizontalScroll({
   ...rest
 }: ScrollViewProps) {
   const { setPagerScrollEnabled } = usePagerControl();
+  const containerWidthRef = useRef(0);
+  const contentWidthRef = useRef(0);
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSafetyTimer = useCallback(() => {
+    if (safetyTimerRef.current !== null) {
+      clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+  }, []);
+
+  const unlockPager = useCallback(() => {
+    clearSafetyTimer();
+    setPagerScrollEnabled(true);
+  }, [clearSafetyTimer, setPagerScrollEnabled]);
 
   useEffect(() => {
-    return () => setPagerScrollEnabled(true);
-  }, [setPagerScrollEnabled]);
+    return () => {
+      clearSafetyTimer();
+      setPagerScrollEnabled(true);
+    };
+  }, [clearSafetyTimer, setPagerScrollEnabled]);
 
   return (
     <ScrollView
@@ -25,28 +47,46 @@ export function PagerSafeHorizontalScroll({
       nestedScrollEnabled
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      onLayout={(e) => {
+        containerWidthRef.current = e.nativeEvent.layout.width;
+        onLayout?.(e);
+      }}
+      onContentSizeChange={(w, h) => {
+        contentWidthRef.current = w;
+        onContentSizeChange?.(w, h);
+      }}
       onTouchStart={(e) => {
-        setPagerScrollEnabled(false);
+        if (contentWidthRef.current > containerWidthRef.current + 2) {
+          setPagerScrollEnabled(false);
+          clearSafetyTimer();
+          safetyTimerRef.current = setTimeout(() => {
+            safetyTimerRef.current = null;
+            setPagerScrollEnabled(true);
+          }, SAFETY_UNLOCK_MS);
+        }
         onTouchStart?.(e);
       }}
       onTouchEnd={(e) => {
-        setPagerScrollEnabled(true);
+        unlockPager();
         onTouchEnd?.(e);
       }}
       onTouchCancel={(e) => {
-        setPagerScrollEnabled(true);
+        unlockPager();
         onTouchCancel?.(e);
       }}
       onScrollBeginDrag={(e) => {
-        setPagerScrollEnabled(false);
+        clearSafetyTimer();
+        if (contentWidthRef.current > containerWidthRef.current + 2) {
+          setPagerScrollEnabled(false);
+        }
         onScrollBeginDrag?.(e);
       }}
       onScrollEndDrag={(e) => {
-        setPagerScrollEnabled(true);
+        unlockPager();
         onScrollEndDrag?.(e);
       }}
       onMomentumScrollEnd={(e) => {
-        setPagerScrollEnabled(true);
+        unlockPager();
         onMomentumScrollEnd?.(e);
       }}
       {...rest}

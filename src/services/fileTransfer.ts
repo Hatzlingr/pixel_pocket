@@ -40,10 +40,24 @@ export async function pickTextFile(): Promise<{ name: string; content: string } 
   }
 
   const asset = result.assets[0];
-  if (typeof asset.size === 'number' && asset.size > MAX_IMPORT_BYTES) {
-    throw new Error('Ukuran file terlalu besar (maksimal 10 MB).');
-  }
   const file = new File(asset.uri);
-  const content = await file.text();
-  return { name: asset.name, content };
+  try {
+    const fileSize = typeof asset.size === 'number' ? asset.size : file.size;
+    if (typeof fileSize === 'number' && fileSize > MAX_IMPORT_BYTES) {
+      throw new Error('Ukuran file terlalu besar (maksimal 10 MB).');
+    }
+    const content = await file.text();
+    if (content.length > MAX_IMPORT_BYTES) {
+      throw new Error('Ukuran file terlalu besar (maksimal 10 MB).');
+    }
+    return { name: asset.name, content };
+  } finally {
+    try {
+      if (file.exists) {
+        file.delete();
+      }
+    } catch {
+      // Ignore cache cleanup errors
+    }
+  }
 }

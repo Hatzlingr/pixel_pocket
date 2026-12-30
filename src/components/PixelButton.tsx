@@ -68,7 +68,7 @@ export function PixelButton({
             style={[
               styles.face,
               {
-                minHeight: compact ? 44 : 48,
+                minHeight: compact ? 46 : 48,
                 backgroundColor: bg,
                 borderColor: border,
                 transform: pressed && !disabled ? [{ translateX: offset - 1 }, { translateY: offset - 1 }] : undefined,

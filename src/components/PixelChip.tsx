@@ -13,6 +13,7 @@ interface PixelChipProps {
   activeTextColor?: string;
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
 }
 
 export function PixelChip({
@@ -24,6 +25,7 @@ export function PixelChip({
   activeTextColor,
   onPress,
   style,
+  accessibilityLabel,
 }: PixelChipProps) {
   const bg = active ? (activeColor ?? palette.gold) : palette.surfaceAlt;
   const border = active ? palette.borderStrong : palette.border;
@@ -34,6 +36,7 @@ export function PixelChip({
       onPress={onPress}
       hitSlop={4}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         styles.chip,
@@ -55,7 +58,7 @@ export function PixelChip({
 
 const styles = StyleSheet.create({
   chip: {
-    minHeight: 42,
+    minHeight: 44,
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderWidth: 2,

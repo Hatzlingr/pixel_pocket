@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -22,20 +22,19 @@ import { TransactionType } from '../domain/types';
 import { triggerKeyTap, triggerSaveFeedback } from '../services/feedback';
 import { useAppStore } from '../state/AppStore';
 import { PixelIcon } from '../theme/icons';
+import { resolveSwatchColor } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
-function computeAmountFontSize(formatted: string, compact: boolean): number {
+function computeAmountFontSize(formatted: string, compact: boolean, fontScale: number): number {
   const len = formatted.length;
-  if (len <= 11) return compact ? 42 : 48;
-  if (len <= 14) return compact ? 34 : 38;
-  if (len <= 17) return 29;
-  return 24;
+  const base = len <= 11 ? (compact ? 42 : 48) : len <= 14 ? (compact ? 34 : 38) : len <= 17 ? 29 : 24;
+  return fontScale > 1.15 ? Math.max(20, Math.round(base / Math.min(fontScale, 1.5))) : base;
 }
 
 export function RecordScreen() {
   const { palette, snapshot, walletBalances, repo, refresh, showPopup } = useAppStore();
   const { settings } = snapshot;
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const isCompact = windowHeight < 740;
 
   const activeWallets = useMemo(
@@ -131,7 +130,7 @@ export function RecordScreen() {
     mode === 'expense' ? palette.onExpense : mode === 'income' ? palette.onIncome : palette.onTransfer;
 
   const formattedAmount = formatRupiah(amount);
-  const amountFontSize = computeAmountFontSize(formattedAmount, isCompact);
+  const amountFontSize = computeAmountFontSize(formattedAmount, isCompact, fontScale);
 
   const canSave =
     amount > 0 &&
@@ -140,10 +139,13 @@ export function RecordScreen() {
       ? Boolean(toWalletId) && walletId !== toWalletId
       : Boolean(categoryId));
 
-  const handleKey = (key: NumpadKey) => {
-    triggerKeyTap(settings.hapticsEnabled);
-    setAmount((prev) => applyNumpadKey(prev, key));
-  };
+  const handleKey = useCallback(
+    (key: NumpadKey) => {
+      triggerKeyTap(settings.hapticsEnabled);
+      setAmount((prev) => applyNumpadKey(prev, key));
+    },
+    [settings.hapticsEnabled],
+  );
 
   const handleSwapTransferWallets = () => {
     if (!walletId || !toWalletId) return;
@@ -423,6 +425,8 @@ export function RecordScreen() {
                 },
               ]}
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
             >
               {formattedAmount}
             </Text>
@@ -464,7 +468,7 @@ export function RecordScreen() {
             ))}
           </PagerSafeHorizontalScroll>
         ) : activeWallets.length < 2 ? (
-          <Text style={[styles.transferHint, { color: palette.expense }]}>
+          <Text style={[styles.transferHint, { color: palette.expenseText }]}>
             Butuh minimal 2 dompet aktif untuk pindah saldo.
           </Text>
         ) : (
@@ -505,6 +509,9 @@ export function RecordScreen() {
       >
         {activeWallets.map((w) => {
           const selected = walletPickerTarget === 'to' ? w.id === toWalletId : w.id === walletId;
+          const balStr = formatRupiah(walletBalances.get(w.id) ?? 0, {
+            masked: settings.hideBalances,
+          });
           return (
             <Pressable
               key={w.id}
@@ -524,6 +531,9 @@ export function RecordScreen() {
                 }
                 setWalletPickerTarget(null);
               }}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={`${w.name}, saldo ${balStr}`}
               style={[
                 styles.walletOption,
                 {
@@ -533,14 +543,14 @@ export function RecordScreen() {
               ]}
             >
               <View style={styles.walletOptionLeft}>
-                <PixelIcon name={w.iconKey} size={18} color={w.colorHex} />
+                <PixelIcon
+                  name={w.iconKey}
+                  size={18}
+                  color={resolveSwatchColor(w.colorHex, palette.mode)}
+                />
                 <Text style={[styles.walletOptionName, { color: palette.text }]}>{w.name}</Text>
               </View>
-              <Text style={[styles.walletOptionBal, { color: palette.gold }]}>
-                {formatRupiah(walletBalances.get(w.id) ?? 0, {
-                  masked: settings.hideBalances,
-                })}
-              </Text>
+              <Text style={[styles.walletOptionBal, { color: palette.gold }]}>{balStr}</Text>
             </Pressable>
           );
         })}
@@ -568,6 +578,7 @@ export function RecordScreen() {
         <TextInput
           value={noteDraft}
           onChangeText={setNoteDraft}
+          accessibilityLabel="Catatan transaksi"
           placeholder="Contoh: Kopi susu es, parkir..."
           placeholderTextColor={palette.textMuted}
           returnKeyType="done"
@@ -601,6 +612,7 @@ export function RecordScreen() {
             <TextInput
               value={adminFeeText}
               onChangeText={setAdminFeeText}
+              accessibilityLabel="Biaya admin pindah saldo"
               placeholder="0 (contoh: 1000 atau 2500)"
               placeholderTextColor={palette.textMuted}
               keyboardType="number-pad"
@@ -643,7 +655,7 @@ const styles = StyleSheet.create({
   },
   modeBtn: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 48,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -671,9 +683,11 @@ const styles = StyleSheet.create({
   },
   transferPill: {
     flex: 1,
+    minHeight: 48,
     borderWidth: 2,
     paddingHorizontal: 8,
     paddingVertical: 6,
+    justifyContent: 'center',
     gap: 2,
   },
   transferPillTop: {
@@ -687,8 +701,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   swapBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -698,7 +712,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderWidth: 2,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 10,
     paddingVertical: 6,
     maxWidth: '58%',
@@ -725,7 +739,7 @@ const styles = StyleSheet.create({
   detailStrip: {
     borderTopWidth: 2,
     paddingTop: 8,
-    minHeight: 42,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

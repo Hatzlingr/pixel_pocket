@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   Keyboard,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
@@ -24,6 +23,8 @@ import {
 import { getLocalDayKey } from '../domain/dateFormat';
 import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
 import { Category, CategoryType, Wallet } from '../domain/types';
+import { useKeyboardSheetState } from '../hooks/useKeyboardSheetState';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 import { exportTextFile, pickTextFile } from '../services/fileTransfer';
 import { useAppStore } from '../state/AppStore';
 import {
@@ -31,6 +32,11 @@ import {
   PixelIcon,
   WALLET_ICON_OPTIONS,
 } from '../theme/icons';
+import {
+  resolveSwatchColor,
+  SWATCH_COLOR_LABELS,
+  SWATCH_COLORS,
+} from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
 export type SettingsSectionTarget = 'top' | 'cycle';
@@ -41,18 +47,16 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const SWATCH_COLORS = ['#FFD166', '#4CC97A', '#63B3ED', '#E6485A', '#F472B6', '#FB923C', '#9C8EBA'];
-
 export function SettingsModal({ visible, initialSection = 'top', onClose }: SettingsModalProps) {
-  const { palette, snapshot, walletBalances, repo, refresh, setDrilldown, showPopup } = useAppStore();
+  const { palette, snapshot, walletBalances, repo, refresh, updateSettings, setDrilldown, showPopup } =
+    useAppStore();
   const { settings, wallets, categories, transactions } = snapshot;
   const insets = useSafeAreaInsets();
+  const { keyboardHeight, dismissKeyboardIfActive } = useKeyboardSheetState(visible);
+  const reduceMotion = useReduceMotion();
 
   const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [cycleSectionY, setCycleSectionY] = useState(0);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const keyboardOpenRef = useRef(false);
-  const lastKeyboardHideAtRef = useRef(0);
 
   const [catTab, setCatTab] = useState<CategoryType>('expense');
   const [busyTransfer, setBusyTransfer] = useState(false);
@@ -64,50 +68,33 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
   const [wInitialAbsText, setWInitialAbsText] = useState('0');
   const [wInitialNegative, setWInitialNegative] = useState(false);
   const [wIcon, setWIcon] = useState('wallet');
-  const [wColor, setWColor] = useState(SWATCH_COLORS[0]);
+  const [wColor, setWColor] = useState<string>(SWATCH_COLORS[0]);
 
   const [catFormOpen, setCatFormOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [cName, setCName] = useState('');
   const [cIcon, setCIcon] = useState('coffee');
-  const [cColor, setCColor] = useState(SWATCH_COLORS[3]);
+  const [cColor, setCColor] = useState<string>(SWATCH_COLORS[3]);
 
   useEffect(() => {
     if (!visible) {
       setWalletFormOpen(false);
       setCatFormOpen(false);
-      setKeyboardHeight(0);
-      keyboardOpenRef.current = false;
-      return;
     }
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const s1 = Keyboard.addListener(showEvent, (e) => {
-      keyboardOpenRef.current = true;
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
-    });
-    const s2 = Keyboard.addListener(hideEvent, () => {
-      if (keyboardOpenRef.current) {
-        lastKeyboardHideAtRef.current = Date.now();
-      }
-      keyboardOpenRef.current = false;
-      setKeyboardHeight(0);
-    });
-    return () => {
-      s1.remove();
-      s2.remove();
-    };
   }, [visible]);
 
   useEffect(() => {
     if (visible && initialSection === 'cycle' && cycleSectionY > 0) {
       const t = setTimeout(() => {
-        mainScrollRef.current?.scrollTo({ y: Math.max(0, cycleSectionY - 12), animated: true });
+        mainScrollRef.current?.scrollTo({
+          y: Math.max(0, cycleSectionY - 12),
+          animated: !reduceMotion,
+        });
       }, 120);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [visible, initialSection, cycleSectionY]);
+  }, [visible, initialSection, cycleSectionY, reduceMotion]);
 
   const activeWallets = useMemo(() => wallets.filter((w) => !w.isArchived), [wallets]);
   const archivedWallets = useMemo(() => wallets.filter((w) => w.isArchived), [wallets]);
@@ -126,15 +113,8 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     return wInitialNegative && mag > 0 ? -mag : mag;
   }, [wInitialAbsText, wInitialNegative]);
 
-  const handleRequestClose = () => {
-    const keyboardWasActive =
-      keyboardOpenRef.current ||
-      Keyboard.isVisible() ||
-      Date.now() - lastKeyboardHideAtRef.current < 350;
-    if (keyboardWasActive) {
-      Keyboard.dismiss();
-      return;
-    }
+  const handleRequestClose = useCallback(() => {
+    if (dismissKeyboardIfActive()) return;
     if (walletFormOpen) {
       setWalletFormOpen(false);
       return;
@@ -144,7 +124,16 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
       return;
     }
     onClose();
-  };
+  }, [dismissKeyboardIfActive, walletFormOpen, catFormOpen, onClose]);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleRequestClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, handleRequestClose]);
 
   // --- Wallet Handlers ---
   const openNewWallet = () => {
@@ -316,8 +305,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
   // --- Settings Updates ---
   const setCycleDay = (nextDay: number) => {
     const clamped = Math.min(31, Math.max(1, nextDay));
-    repo.updateSettings({ cycleStartDay: clamped });
-    refresh();
+    updateSettings({ cycleStartDay: clamped });
   };
 
   // --- Offline Backup & Export ---
@@ -412,9 +400,17 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     return null;
   }
 
+  const anySubOverlayOpen = walletFormOpen || catFormOpen;
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: palette.bg }]} edges={['top', 'bottom']}>
+    <View
+      style={[styles.modalRoot, { backgroundColor: palette.bg }]}
+      accessibilityViewIsModal
+    >
+      <View
+        style={styles.safe}
+        importantForAccessibility={anySubOverlayOpen ? 'no-hide-descendants' : 'auto'}
+      >
         <View style={[styles.topBar, { borderBottomColor: palette.border }]}>
           <Text style={[styles.topTitle, { color: palette.gold }]}>PENGATURAN</Text>
           <PixelButton palette={palette} label="TUTUP" icon="close" compact onPress={onClose} />
@@ -444,7 +440,11 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 ]}
               >
                 <View style={styles.itemLeft}>
-                  <PixelIcon name={w.iconKey} size={18} color={w.colorHex} />
+                  <PixelIcon
+                    name={w.iconKey}
+                    size={18}
+                    color={resolveSwatchColor(w.colorHex, palette.mode)}
+                  />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.itemName, { color: palette.text }]}>{w.name}</Text>
                     <Text style={[styles.itemSub, { color: palette.textMuted }]}>
@@ -542,7 +542,11 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 ]}
               >
                 <View style={styles.itemLeft}>
-                  <PixelIcon name={c.iconKey} size={18} color={c.colorHex} />
+                  <PixelIcon
+                    name={c.iconKey}
+                    size={18}
+                    color={resolveSwatchColor(c.colorHex, palette.mode)}
+                  />
                   <Text style={[styles.itemName, { color: palette.text }]}>{c.name}</Text>
                 </View>
                 <View style={styles.itemActions}>
@@ -647,19 +651,13 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 palette={palette}
                 label="Dark RPG"
                 active={settings.themeMode === 'dark_rpg'}
-                onPress={() => {
-                  repo.updateSettings({ themeMode: 'dark_rpg' });
-                  refresh();
-                }}
+                onPress={() => updateSettings({ themeMode: 'dark_rpg' })}
               />
               <PixelChip
                 palette={palette}
                 label="Retro Cream"
                 active={settings.themeMode === 'retro_cream'}
-                onPress={() => {
-                  repo.updateSettings({ themeMode: 'retro_cream' });
-                  refresh();
-                }}
+                onPress={() => updateSettings({ themeMode: 'retro_cream' })}
               />
             </View>
 
@@ -672,10 +670,8 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
               </View>
               <Switch
                 value={settings.gamificationEnabled}
-                onValueChange={(v) => {
-                  repo.updateSettings({ gamificationEnabled: v });
-                  refresh();
-                }}
+                onValueChange={(v) => updateSettings({ gamificationEnabled: v })}
+                accessibilityLabel="Aktifkan gamifikasi ringan"
                 thumbColor={palette.gold}
                 trackColor={{ false: palette.inset, true: palette.income }}
               />
@@ -690,10 +686,8 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
               </View>
               <Switch
                 value={settings.sfxEnabled}
-                onValueChange={(v) => {
-                  repo.updateSettings({ sfxEnabled: v });
-                  refresh();
-                }}
+                onValueChange={(v) => updateSettings({ sfxEnabled: v })}
+                accessibilityLabel="Aktifkan suara 8-bit"
                 thumbColor={palette.gold}
                 trackColor={{ false: palette.inset, true: palette.income }}
               />
@@ -708,10 +702,8 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
               </View>
               <Switch
                 value={settings.hapticsEnabled}
-                onValueChange={(v) => {
-                  repo.updateSettings({ hapticsEnabled: v });
-                  refresh();
-                }}
+                onValueChange={(v) => updateSettings({ hapticsEnabled: v })}
+                accessibilityLabel="Aktifkan getar haptic numpad"
                 thumbColor={palette.gold}
                 trackColor={{ false: palette.inset, true: palette.income }}
               />
@@ -755,13 +747,18 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
             />
           </PixelBox>
         </ScrollView>
+      </View>
 
         {/* In-Modal Overlay for Wallet Add/Edit (avoids nested Android <Modal> + lifts cleanly above keyboard) */}
         {walletFormOpen ? (
           <View
+            accessibilityViewIsModal
             style={[
               styles.overlayBackdrop,
-              { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12) },
+              {
+                backgroundColor: palette.scrim,
+                paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12),
+              },
             ]}
           >
             <ScrollView
@@ -778,6 +775,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 <TextInput
                   value={wName}
                   onChangeText={setWName}
+                  accessibilityLabel="Nama dompet"
                   placeholder="Contoh: BCA, GoPay, Tunai"
                   placeholderTextColor={palette.textMuted}
                   style={[
@@ -804,6 +802,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                   <TextInput
                     value={wInitialAbsText}
                     onChangeText={setWInitialAbsText}
+                    accessibilityLabel="Nominal saldo awal dompet"
                     keyboardType="number-pad"
                     style={[
                       styles.input,
@@ -819,6 +818,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                       key={ic}
                       onPress={() => setWIcon(ic)}
                       accessibilityRole="button"
+                      accessibilityState={{ selected: wIcon === ic }}
                       accessibilityLabel={`Pilih ikon ${ic}`}
                       style={[
                         styles.iconChoice,
@@ -841,11 +841,12 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                       onPress={() => setWColor(hex)}
                       hitSlop={4}
                       accessibilityRole="button"
-                      accessibilityLabel={`Pilih warna ${hex}`}
+                      accessibilityState={{ selected: wColor === hex }}
+                      accessibilityLabel={`Pilih warna ${SWATCH_COLOR_LABELS[hex] ?? hex}`}
                       style={[
                         styles.swatch,
                         {
-                          backgroundColor: hex,
+                          backgroundColor: resolveSwatchColor(hex, palette.mode),
                           borderColor: wColor === hex ? palette.borderStrong : palette.border,
                           borderWidth: wColor === hex ? 3 : 2,
                         },
@@ -885,9 +886,13 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
         {/* In-Modal Overlay for Category Add/Edit */}
         {catFormOpen ? (
           <View
+            accessibilityViewIsModal
             style={[
               styles.overlayBackdrop,
-              { paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12) },
+              {
+                backgroundColor: palette.scrim,
+                paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12),
+              },
             ]}
           >
             <ScrollView
@@ -904,6 +909,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 <TextInput
                   value={cName}
                   onChangeText={setCName}
+                  accessibilityLabel="Nama kategori"
                   placeholder="Contoh: Kopi, Bensin, Freelance"
                   placeholderTextColor={palette.textMuted}
                   style={[
@@ -919,6 +925,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                       key={ic}
                       onPress={() => setCIcon(ic)}
                       accessibilityRole="button"
+                      accessibilityState={{ selected: cIcon === ic }}
                       accessibilityLabel={`Pilih ikon ${ic}`}
                       style={[
                         styles.iconChoice,
@@ -941,11 +948,12 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                       onPress={() => setCColor(hex)}
                       hitSlop={4}
                       accessibilityRole="button"
-                      accessibilityLabel={`Pilih warna ${hex}`}
+                      accessibilityState={{ selected: cColor === hex }}
+                      accessibilityLabel={`Pilih warna ${SWATCH_COLOR_LABELS[hex] ?? hex}`}
                       style={[
                         styles.swatch,
                         {
-                          backgroundColor: hex,
+                          backgroundColor: resolveSwatchColor(hex, palette.mode),
                           borderColor: cColor === hex ? palette.borderStrong : palette.border,
                           borderWidth: cColor === hex ? 3 : 2,
                         },
@@ -981,12 +989,20 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
             </ScrollView>
           </View>
         ) : null}
-      </SafeAreaView>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  modalRoot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    elevation: 10,
+  },
   safe: {
     flex: 1,
   },
@@ -1047,8 +1063,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   iconAction: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1131,7 +1147,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(8, 6, 16, 0.78)',
     paddingHorizontal: 16,
     paddingTop: 20,
     zIndex: 40,
@@ -1145,15 +1160,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconChoice: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   swatch: {
-    width: 36,
-    height: 36,
+    width: 42,
+    height: 42,
   },
   dialogActions: {
     flexDirection: 'row',

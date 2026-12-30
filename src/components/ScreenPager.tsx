@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import PagerView from 'react-native-pager-view';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 
 interface PagerControlValue {
   setPagerScrollEnabled: (enabled: boolean) => void;
@@ -23,6 +24,7 @@ interface ScreenPagerProps {
 export function ScreenPager({ activePage, onPageSelected, pages }: ScreenPagerProps) {
   const pagerRef = useRef<PagerView>(null);
   const lastNativePageRef = useRef(activePage);
+  const reduceMotion = useReduceMotion();
 
   const setPagerScrollEnabled = useCallback((enabled: boolean) => {
     pagerRef.current?.setScrollEnabled(enabled);
@@ -31,11 +33,15 @@ export function ScreenPager({ activePage, onPageSelected, pages }: ScreenPagerPr
   useEffect(() => {
     if (activePage !== lastNativePageRef.current) {
       lastNativePageRef.current = activePage;
-      pagerRef.current?.setPage(activePage);
+      if (reduceMotion) {
+        pagerRef.current?.setPageWithoutAnimation(activePage);
+      } else {
+        pagerRef.current?.setPage(activePage);
+      }
     }
     // Always re-enable pager scroll after any page transition
     pagerRef.current?.setScrollEnabled(true);
-  }, [activePage]);
+  }, [activePage, reduceMotion]);
 
   return (
     <PagerControlContext.Provider value={{ setPagerScrollEnabled }}>

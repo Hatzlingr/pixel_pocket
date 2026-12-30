@@ -14,13 +14,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   initialBalanceBannerDismissed: false,
 };
 
-const DEFAULT_WALLETS = [
+export const DEFAULT_WALLETS = [
   { id: 'wallet_tunai', name: 'Tunai', iconKey: 'coin', colorHex: '#FFD166', sortOrder: 0 },
   { id: 'wallet_bank', name: 'Bank', iconKey: 'bank', colorHex: '#63B3ED', sortOrder: 1 },
   { id: 'wallet_ewallet', name: 'E-Wallet', iconKey: 'wallet', colorHex: '#4CC97A', sortOrder: 2 },
 ] as const;
 
-const DEFAULT_CATEGORIES = [
+export const DEFAULT_CATEGORIES = [
   // Expense
   { id: 'cat_exp_makan', name: 'Makan', type: 'expense', iconKey: 'coffee', colorHex: '#E6485A', sortOrder: 0 },
   { id: 'cat_exp_transport', name: 'Transport', type: 'expense', iconKey: 'car', colorHex: '#63B3ED', sortOrder: 1 },

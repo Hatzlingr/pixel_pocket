@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatTimeOnly, getLocalDayKey, parseLocalDateInput } from '../domain/dateFormat';
 import { PixelPalette } from '../theme/palettes';
@@ -18,6 +18,7 @@ export function DateTimePickerField({
 }: DateTimePickerFieldProps) {
   const now = new Date();
   const currentDayKey = getLocalDayKey(valueMs);
+  const currentTimeStr = formatTimeOnly(valueMs);
   const todayKey = getLocalDayKey(now.getTime());
   const yesterdayKey = getLocalDayKey(
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime(),
@@ -25,6 +26,17 @@ export function DateTimePickerField({
   const twoDaysAgoKey = getLocalDayKey(
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2).getTime(),
   );
+
+  const [dateText, setDateText] = useState(currentDayKey);
+  const [timeText, setTimeText] = useState(currentTimeStr);
+
+  useEffect(() => {
+    setDateText(currentDayKey);
+  }, [currentDayKey]);
+
+  useEffect(() => {
+    setTimeText(currentTimeStr);
+  }, [currentTimeStr]);
 
   const applyDayOffset = (daysAgo: number) => {
     const base = new Date(valueMs);
@@ -41,11 +53,13 @@ export function DateTimePickerField({
   };
 
   const handleDateChange = (text: string) => {
+    setDateText(text);
     const parsed = parseLocalDateInput(text, valueMs);
     if (parsed !== null) onChangeMs(parsed);
   };
 
   const handleTimeChange = (text: string) => {
+    setTimeText(text);
     const m = /^(\d{2}):(\d{2})$/.exec(text.trim());
     if (!m) return;
     const hh = Number(m[1]);
@@ -83,9 +97,10 @@ export function DateTimePickerField({
 
       <View style={styles.pickerRow}>
         <TextInput
-          defaultValue={currentDayKey}
-          key={currentDayKey}
+          value={dateText}
           onChangeText={handleDateChange}
+          onBlur={() => setDateText(currentDayKey)}
+          accessibilityLabel="Tanggal transaksi"
           placeholder="YYYY-MM-DD"
           placeholderTextColor={palette.textMuted}
           style={[
@@ -94,9 +109,10 @@ export function DateTimePickerField({
           ]}
         />
         <TextInput
-          defaultValue={formatTimeOnly(valueMs)}
-          key={formatTimeOnly(valueMs)}
+          value={timeText}
           onChangeText={handleTimeChange}
+          onBlur={() => setTimeText(currentTimeStr)}
+          accessibilityLabel="Jam transaksi"
           placeholder="HH:MM"
           placeholderTextColor={palette.textMuted}
           style={[

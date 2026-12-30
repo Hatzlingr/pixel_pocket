@@ -21,7 +21,7 @@ export function TopNavBar({
 }: TopNavBarProps) {
   return (
     <View style={[styles.bar, { borderBottomColor: palette.border, backgroundColor: palette.bg }]}>
-      <View style={styles.tabs}>
+      <View style={styles.tabs} accessibilityRole="tablist">
         {NAV_TABS.map((label, idx) => {
           const active = idx === activeIndex;
           return (
@@ -29,6 +29,7 @@ export function TopNavBar({
               key={label}
               onPress={() => onSelectTab(idx)}
               accessibilityRole="tab"
+              accessibilityLabel={`${label}, tab ${idx + 1} dari ${NAV_TABS.length}`}
               accessibilityState={{ selected: active }}
               style={styles.tabBtn}
             >

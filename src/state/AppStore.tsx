@@ -3,6 +3,7 @@ import { PopupData } from '../components/PixelPopup';
 import { getDatabaseRepository } from '../db/client';
 import { AppSnapshot, DatabaseRepository } from '../db/repository';
 import { calculateActiveTotalBalance, calculateWalletBalances } from '../domain/accounting';
+import { AppSettings } from '../domain/types';
 import { getPalette, PixelPalette } from '../theme/palettes';
 
 export interface HistoryDrilldownFilter {
@@ -19,14 +20,15 @@ interface AppStoreValue {
   activeTotalBalance: number;
   palette: PixelPalette;
   refresh: () => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
   drilldown: HistoryDrilldownFilter | null;
   setDrilldown: (filter: HistoryDrilldownFilter | null) => void;
-  popup: PopupData | null;
   showPopup: (data: PopupData) => void;
   dismissPopup: () => void;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
+const PopupStateContext = createContext<PopupData | null>(null);
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const repo = useMemo(() => getDatabaseRepository(), []);
@@ -37,6 +39,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(() => {
     setSnapshot(repo.getSnapshot());
   }, [repo]);
+
+  const updateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const nextSettings = repo.updateSettings(patch);
+      setSnapshot((prev) => ({
+        ...prev,
+        settings: nextSettings,
+      }));
+    },
+    [repo],
+  );
 
   const showPopup = useCallback((data: PopupData) => {
     setPopup(data);
@@ -69,9 +82,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       activeTotalBalance,
       palette,
       refresh,
+      updateSettings,
       drilldown,
       setDrilldown,
-      popup,
       showPopup,
       dismissPopup,
     }),
@@ -82,14 +95,18 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       activeTotalBalance,
       palette,
       refresh,
+      updateSettings,
       drilldown,
-      popup,
       showPopup,
       dismissPopup,
     ],
   );
 
-  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
+  return (
+    <AppStoreContext.Provider value={value}>
+      <PopupStateContext.Provider value={popup}>{children}</PopupStateContext.Provider>
+    </AppStoreContext.Provider>
+  );
 }
 
 export function useAppStore(): AppStoreValue {
@@ -98,4 +115,8 @@ export function useAppStore(): AppStoreValue {
     throw new Error('useAppStore must be used inside AppStoreProvider');
   }
   return ctx;
+}
+
+export function usePopupState(): PopupData | null {
+  return useContext(PopupStateContext);
 }

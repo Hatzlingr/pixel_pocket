@@ -73,6 +73,7 @@ export function DatePickerButton({
           value={new Date(valueMs)}
           mode="date"
           display="spinner"
+          themeVariant={palette.mode === 'dark_rpg' ? 'dark' : 'light'}
           onChange={(_event, selected) => {
             if (!selected) return;
             const normalized = new Date(

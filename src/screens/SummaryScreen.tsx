@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,11 +11,13 @@ import { PixelBar } from '../components/PixelBar';
 import { PixelBox } from '../components/PixelBox';
 import { PixelChip } from '../components/PixelChip';
 import { getCycleRange, summarizeCycle } from '../domain/cycle';
-import { formatCycleLabel, getLocalDayKey } from '../domain/dateFormat';
+import { formatCycleLabel } from '../domain/dateFormat';
 import { formatRupiah } from '../domain/format';
 import { calculateCycleHealthBar, calculateLoggingStreak } from '../domain/streak';
+import { useTodayKey } from '../hooks/useTodayKey';
 import { useAppStore } from '../state/AppStore';
 import { PixelIcon } from '../theme/icons';
+import { resolveSwatchColor } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
 interface SummaryScreenProps {
@@ -34,24 +35,11 @@ function computeStatFontSize(formatted: string): number {
 export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryScreenProps) {
   const { palette, snapshot, setDrilldown } = useAppStore();
   const { settings, transactions, categories } = snapshot;
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
 
   const [monthOffset, setMonthOffset] = useState(0);
   const [breakdownTab, setBreakdownTab] = useState<'expense' | 'income'>('expense');
-  const [todayKey, setTodayKey] = useState(() => getLocalDayKey(Date.now()));
-
-  useEffect(() => {
-    setTodayKey(getLocalDayKey(Date.now()));
-  }, [snapshot]);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        setTodayKey(getLocalDayKey(Date.now()));
-      }
-    });
-    return () => sub.remove();
-  }, []);
+  const todayKey = useTodayKey(snapshot);
 
   const now = useMemo(() => {
     const [y, m, d] = todayKey.split('-').map(Number);
@@ -85,7 +73,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
       : healthBar.status === 'caution'
         ? palette.gold
         : healthBar.status === 'low'
-          ? palette.expense
+          ? palette.expenseText
           : palette.textMuted;
 
   const hpStatusText =
@@ -98,6 +86,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
   const incomeStr = `+${formatRupiah(summary.totalIncome)}`;
   const expenseStr = `-${formatRupiah(summary.totalExpense)}`;
   const stackStats = fontScale > 1.15;
+  const stackCategoryAmounts = fontScale > 1.15 || windowWidth < 360;
 
   const activeList =
     breakdownTab === 'expense' ? summary.expenseBreakdown : summary.incomeBreakdown;
@@ -134,6 +123,11 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
         <Pressable
           onPress={monthOffset !== 0 ? () => setMonthOffset(0) : onOpenCycleSettings}
           accessibilityRole="button"
+          accessibilityLabel={
+            monthOffset !== 0
+              ? `Siklus ${cycleLabel}, tekan untuk kembali ke siklus saat ini`
+              : `Siklus ${cycleLabel}, tekan untuk ubah tanggal mulai siklus`
+          }
           style={styles.cycleCenter}
         >
           <Text style={[styles.cycleLabel, { color: palette.gold }]} numberOfLines={1}>
@@ -180,6 +174,8 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
               },
             ]}
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
           >
             {incomeStr}
           </Text>
@@ -196,12 +192,14 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
             style={[
               styles.statValue,
               {
-                color: palette.expense,
+                color: palette.expenseText,
                 fontSize: computeStatFontSize(expenseStr),
                 lineHeight: computeStatFontSize(expenseStr) + 4,
               },
             ]}
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
           >
             {expenseStr}
           </Text>
@@ -218,7 +216,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
                 summary.netCashflow > 0
                   ? palette.income
                   : summary.netCashflow < 0
-                    ? palette.expense
+                    ? palette.expenseText
                     : palette.text,
             },
           ]}
@@ -298,47 +296,50 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
         </PixelBox>
       ) : (
         <PixelBox palette={palette} contentStyle={styles.catListCard}>
-          {activeList.map((item, idx) => (
-            <Pressable
-              key={item.categoryId}
-              onPress={() => handleCategoryPress(item.categoryId, item.name)}
-              accessibilityRole="button"
-              accessibilityLabel={`Lihat riwayat ${item.name}`}
-              style={({ pressed }) => [
-                styles.catRow,
-                pressed && { backgroundColor: palette.surfaceAlt },
-                idx < activeList.length - 1 && {
-                  borderBottomWidth: 2,
-                  borderBottomColor: palette.border,
-                },
-              ]}
-            >
-              <View style={styles.catRowTop}>
-                <View style={styles.catNameWrap}>
-                  <PixelIcon name={item.iconKey} size={16} color={item.colorHex} />
-                  <Text style={[styles.catName, { color: palette.text }]} numberOfLines={1}>
-                    {item.name}
-                  </Text>
+          {activeList.map((item, idx) => {
+            const swatchColor = resolveSwatchColor(item.colorHex, palette.mode);
+            return (
+              <Pressable
+                key={item.categoryId}
+                onPress={() => handleCategoryPress(item.categoryId, item.name)}
+                accessibilityRole="button"
+                accessibilityLabel={`Lihat riwayat ${item.name}, ${formatRupiah(item.total)}, ${item.percentage} persen`}
+                style={({ pressed }) => [
+                  styles.catRow,
+                  pressed && { backgroundColor: palette.surfaceAlt },
+                  idx < activeList.length - 1 && {
+                    borderBottomWidth: 2,
+                    borderBottomColor: palette.border,
+                  },
+                ]}
+              >
+                <View style={[styles.catRowTop, stackCategoryAmounts && styles.catRowTopStacked]}>
+                  <View style={styles.catNameWrap}>
+                    <PixelIcon name={item.iconKey} size={16} color={swatchColor} />
+                    <Text style={[styles.catName, { color: palette.text }]} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                  </View>
+                  <View style={[styles.catAmountWrap, stackCategoryAmounts && styles.catAmountWrapStacked]}>
+                    <Text style={[styles.catAmount, { color: palette.text }]}>
+                      {formatRupiah(item.total)}
+                    </Text>
+                    <Text style={[styles.catPct, { color: palette.textMuted }]}>
+                      {item.percentage}%
+                    </Text>
+                    <PixelIcon name="chevron-right" size={14} color={palette.textMuted} />
+                  </View>
                 </View>
-                <View style={styles.catAmountWrap}>
-                  <Text style={[styles.catAmount, { color: palette.text }]}>
-                    {formatRupiah(item.total)}
-                  </Text>
-                  <Text style={[styles.catPct, { color: palette.textMuted }]}>
-                    {item.percentage}%
-                  </Text>
-                  <PixelIcon name="chevron-right" size={14} color={palette.textMuted} />
-                </View>
-              </View>
-              <PixelBar
-                palette={palette}
-                ratio={item.percentage / 100}
-                fillColor={item.colorHex}
-                segments={10}
-                height={10}
-              />
-            </Pressable>
-          ))}
+                <PixelBar
+                  palette={palette}
+                  ratio={item.percentage / 100}
+                  fillColor={swatchColor}
+                  segments={10}
+                  height={10}
+                />
+              </Pressable>
+            );
+          })}
         </PixelBox>
       )}
     </ScrollView>
@@ -508,6 +509,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  catRowTopStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 4,
+  },
   catNameWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -522,6 +528,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  catAmountWrapStacked: {
+    justifyContent: 'space-between',
   },
   catAmount: {
     fontFamily: FONTS.pixel,

@@ -147,6 +147,7 @@ export function DateTimePickerField({
           value={new Date(valueMs)}
           mode={iosMode}
           display="spinner"
+          themeVariant={palette.mode === 'dark_rpg' ? 'dark' : 'light'}
           is24Hour
           onChange={(_event, selectedDate) => {
             if (!selectedDate) return;

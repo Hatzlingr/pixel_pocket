@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardSheetState } from '../hooks/useKeyboardSheetState';
+import { useReduceMotion } from '../hooks/useReduceMotion';
 import { PixelIcon } from '../theme/icons';
 import { PixelPalette } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
@@ -35,47 +36,11 @@ export function PixelBottomSheet({
 }: PixelBottomSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const keyboardOpenRef = useRef(false);
-  const lastKeyboardHideAtRef = useRef(0);
-
-  useEffect(() => {
-    if (!visible) {
-      setKeyboardHeight(0);
-      keyboardOpenRef.current = false;
-      return;
-    }
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      keyboardOpenRef.current = true;
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      if (keyboardOpenRef.current) {
-        lastKeyboardHideAtRef.current = Date.now();
-      }
-      keyboardOpenRef.current = false;
-      setKeyboardHeight(0);
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, [visible]);
+  const { keyboardHeight, dismissKeyboardIfActive } = useKeyboardSheetState(visible);
+  const reduceMotion = useReduceMotion();
 
   const handleRequestClose = () => {
-    // On Android, pressing Back while keyboard is open should close ONLY the keyboard, not the sheet
-    const keyboardWasActive =
-      keyboardOpenRef.current ||
-      Keyboard.isVisible() ||
-      Date.now() - lastKeyboardHideAtRef.current < 350;
-    if (keyboardWasActive) {
-      Keyboard.dismiss();
-      return;
-    }
+    if (dismissKeyboardIfActive()) return;
     onClose();
   };
 
@@ -88,21 +53,24 @@ export function PixelBottomSheet({
       visible={visible}
       transparent
       statusBarTranslucent
-      animationType="slide"
+      animationType={reduceMotion ? 'none' : 'slide'}
       onRequestClose={handleRequestClose}
     >
-      <View style={[styles.backdrop, { paddingBottom: bottomPad, paddingTop: Math.max(24, insets.top + 12) }]}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: palette.scrim,
+            paddingBottom: bottomPad,
+            paddingTop: Math.max(24, insets.top + 12),
+          },
+        ]}
+      >
         <Pressable
           style={styles.backdropDismiss}
           accessibilityRole="button"
           accessibilityLabel="Tutup panel"
-          onPress={() => {
-            if (keyboardOpenRef.current || Keyboard.isVisible()) {
-              Keyboard.dismiss();
-              return;
-            }
-            onClose();
-          }}
+          onPress={handleRequestClose}
         />
         <View style={styles.sheetWrap}>
           <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.sheetContent}>
@@ -115,7 +83,6 @@ export function PixelBottomSheet({
                   Keyboard.dismiss();
                   onClose();
                 }}
-                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Tutup"
                 style={styles.closeBtn}
@@ -145,7 +112,6 @@ export function PixelBottomSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(8, 6, 16, 0.74)',
     justifyContent: 'flex-end',
   },
   backdropDismiss: {
@@ -169,8 +135,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

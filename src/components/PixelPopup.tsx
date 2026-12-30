@@ -1,5 +1,5 @@
-import React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { PixelIcon } from '../theme/icons';
 import { PixelPalette } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
@@ -21,78 +21,101 @@ interface PixelPopupProps {
 }
 
 export function PixelPopup({ palette, popup, onDismiss }: PixelPopupProps) {
+  useEffect(() => {
+    if (!popup) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onDismiss();
+      return true;
+    });
+    return () => sub.remove();
+  }, [popup, onDismiss]);
+
   if (!popup) return null;
 
   const accent =
     popup.tone === 'warning'
-      ? palette.expense
+      ? palette.expenseText
       : popup.tone === 'info'
         ? palette.transfer
         : palette.income;
 
   const iconName = popup.tone === 'warning' ? 'trash' : popup.tone === 'info' ? 'undo' : 'check';
 
-  return (
-    <Modal
-      visible
-      transparent
-      statusBarTranslucent
-      animationType="fade"
-      onRequestClose={onDismiss}
-    >
-      <Pressable style={styles.backdrop} onPress={onDismiss}>
-        <Pressable
-          style={styles.cardWrap}
-          accessibilityLiveRegion="polite"
-          onPress={(e) => e.stopPropagation()}
-        >
-          <PixelBox palette={palette} borderColor={accent} shadowOffset={4} contentStyle={styles.card}>
-            <View style={[styles.badge, { backgroundColor: palette.inset, borderColor: accent }]}>
-              <PixelIcon name={iconName} size={24} color={accent} />
-            </View>
-            <Text style={[styles.title, { color: palette.gold }]}>{popup.title}</Text>
-            <Text style={[styles.message, { color: palette.text }]}>{popup.message}</Text>
+  const handleUndo = () => {
+    const undo = popup.onUndo;
+    onDismiss();
+    undo?.();
+  };
 
-            <View style={styles.actions}>
-              {popup.onUndo ? (
-                <PixelButton
-                  palette={palette}
-                  label={popup.undoLabel ?? 'URUNGKAN'}
-                  icon="undo"
-                  compact
-                  onPress={() => {
-                    popup.onUndo?.();
-                    onDismiss();
-                  }}
-                  style={{ flex: 1 }}
-                />
-              ) : null}
+  return (
+    <View
+      style={[styles.overlay, { backgroundColor: palette.scrim }]}
+      accessibilityViewIsModal
+      accessibilityLiveRegion="polite"
+    >
+      <Pressable
+        style={styles.backdropTap}
+        accessibilityRole="button"
+        accessibilityLabel="Tutup notifikasi"
+        onPress={onDismiss}
+      />
+
+      <View style={styles.cardWrap}>
+        <PixelBox palette={palette} borderColor={accent} shadowOffset={4} contentStyle={styles.card}>
+          <View style={[styles.badge, { backgroundColor: palette.inset, borderColor: accent }]}>
+            <PixelIcon name={iconName} size={24} color={accent} />
+          </View>
+          <Text style={[styles.title, { color: palette.gold }]}>{popup.title}</Text>
+          <Text style={[styles.message, { color: palette.text }]}>{popup.message}</Text>
+
+          <View style={styles.actions}>
+            {popup.onUndo ? (
               <PixelButton
                 palette={palette}
-                label="OKE"
-                icon="check"
+                label={popup.undoLabel ?? 'URUNGKAN'}
+                icon="undo"
                 compact
-                backgroundColor={palette.gold}
-                borderColor={palette.borderStrong}
-                textColor={palette.textOnAccent}
-                onPress={onDismiss}
+                onPress={handleUndo}
                 style={{ flex: 1 }}
               />
-            </View>
-          </PixelBox>
-        </Pressable>
-      </Pressable>
-    </Modal>
+            ) : null}
+            <PixelButton
+              palette={palette}
+              label="OKE"
+              icon="check"
+              compact
+              backgroundColor={palette.gold}
+              borderColor={palette.borderStrong}
+              textColor={palette.textOnAccent}
+              onPress={onDismiss}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </PixelBox>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(8, 6, 16, 0.72)',
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 100,
+    elevation: 20,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
+  },
+  backdropTap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   cardWrap: {
     width: '100%',

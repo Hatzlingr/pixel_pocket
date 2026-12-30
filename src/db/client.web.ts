@@ -11,7 +11,7 @@ import {
   UpdateCategoryInput,
   UpdateWalletInput,
 } from './repository';
-import { DEFAULT_SETTINGS } from './seed';
+import { DEFAULT_CATEGORIES, DEFAULT_SETTINGS, DEFAULT_WALLETS } from './seed';
 
 const STORAGE_KEY = 'pixel_pocket_web_preview_v1';
 
@@ -23,35 +23,51 @@ function generateId(prefix: string): string {
 function createInitialSnapshot(): AppSnapshot {
   const now = Date.now();
   return {
-    wallets: [
-      { id: 'wallet_tunai', name: 'Tunai', initialBalance: 0, iconKey: 'coin', colorHex: '#FFD166', isArchived: false, sortOrder: 0, createdAt: now },
-      { id: 'wallet_bank', name: 'Bank', initialBalance: 0, iconKey: 'bank', colorHex: '#63B3ED', isArchived: false, sortOrder: 1, createdAt: now },
-      { id: 'wallet_ewallet', name: 'E-Wallet', initialBalance: 0, iconKey: 'wallet', colorHex: '#4CC97A', isArchived: false, sortOrder: 2, createdAt: now },
-    ],
-    categories: [
-      { id: 'cat_exp_makan', name: 'Makan', type: 'expense', iconKey: 'coffee', colorHex: '#E6485A', isArchived: false, sortOrder: 0, createdAt: now },
-      { id: 'cat_exp_transport', name: 'Transport', type: 'expense', iconKey: 'car', colorHex: '#63B3ED', isArchived: false, sortOrder: 1, createdAt: now },
-      { id: 'cat_exp_belanja', name: 'Belanja', type: 'expense', iconKey: 'cart', colorHex: '#FFD166', isArchived: false, sortOrder: 2, createdAt: now },
-      { id: 'cat_exp_jajan', name: 'Jajan', type: 'expense', iconKey: 'gift', colorHex: '#F472B6', isArchived: false, sortOrder: 3, createdAt: now },
-      { id: 'cat_exp_tagihan', name: 'Tagihan', type: 'expense', iconKey: 'zap', colorHex: '#FB923C', isArchived: false, sortOrder: 4, createdAt: now },
-      { id: 'cat_exp_lainnya', name: 'Lainnya', type: 'expense', iconKey: 'box', colorHex: '#9C8EBA', isArchived: false, sortOrder: 5, createdAt: now },
-      { id: 'cat_inc_gaji', name: 'Gaji', type: 'income', iconKey: 'coin', colorHex: '#4CC97A', isArchived: false, sortOrder: 0, createdAt: now },
-      { id: 'cat_inc_bonus', name: 'Bonus', type: 'income', iconKey: 'trophy', colorHex: '#FFD166', isArchived: false, sortOrder: 1, createdAt: now },
-      { id: 'cat_inc_lainnya', name: 'Lainnya', type: 'income', iconKey: 'box', colorHex: '#63B3ED', isArchived: false, sortOrder: 2, createdAt: now },
-    ],
+    wallets: DEFAULT_WALLETS.map((w) => ({
+      ...w,
+      initialBalance: 0,
+      isArchived: false,
+      createdAt: now,
+    })),
+    categories: DEFAULT_CATEGORIES.map((c) => ({
+      ...c,
+      isArchived: false,
+      createdAt: now,
+    })),
     transactions: [],
     settings: { ...DEFAULT_SETTINGS },
   };
+}
+
+function isValidSnapshotShape(value: unknown): value is AppSnapshot {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    Array.isArray(candidate.wallets) &&
+    candidate.wallets.length > 0 &&
+    Array.isArray(candidate.categories) &&
+    candidate.categories.length > 0 &&
+    Array.isArray(candidate.transactions) &&
+    typeof candidate.settings === 'object' &&
+    candidate.settings !== null &&
+    !Array.isArray(candidate.settings)
+  );
 }
 
 function loadState(): AppSnapshot {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
     if (raw) {
-      return JSON.parse(raw) as AppSnapshot;
+      const parsed: unknown = JSON.parse(raw);
+      if (isValidSnapshotShape(parsed)) {
+        return {
+          ...parsed,
+          settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+        };
+      }
     }
   } catch {
-    // Fallback to fresh seed if browser storage is unavailable
+    // Fallback to fresh seed if browser storage is unavailable or corrupted
   }
   const fresh = createInitialSnapshot();
   persistState(fresh);

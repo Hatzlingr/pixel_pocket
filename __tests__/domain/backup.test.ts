@@ -41,6 +41,16 @@ const sampleCategories: Category[] = [
     sortOrder: 0,
     createdAt: 1700000000000,
   },
+  {
+    id: 'c_gaji',
+    name: 'Gaji',
+    type: 'income',
+    iconKey: 'coin',
+    colorHex: '#4CC97A',
+    isArchived: false,
+    sortOrder: 0,
+    createdAt: 1700000000000,
+  },
 ];
 
 const sampleTransactions: Transaction[] = [
@@ -150,22 +160,11 @@ describe('domain/backup', () => {
   });
 
   it('rejects cross-type field mismatches, category type mismatches, and unsafe timestamps', () => {
-    const incomeCategory: Category = {
-      id: 'c_gaji',
-      name: 'Gaji',
-      type: 'income',
-      iconKey: 'coin',
-      colorHex: '#4CC97A',
-      isArchived: false,
-      sortOrder: 0,
-      createdAt: 1700000000000,
-    };
-
     const wrongCategoryType = JSON.stringify({
       schemaVersion: 1,
       exportedAt: 1700000000000,
       wallets: sampleWallets,
-      categories: [...sampleCategories, incomeCategory],
+      categories: sampleCategories,
       transactions: [{ ...sampleTransactions[0], type: 'expense', categoryId: 'c_gaji' }],
       settings: sampleSettings,
     });
@@ -192,14 +191,65 @@ describe('domain/backup', () => {
     expect(parseAndValidateBackupJson(hugeTimestamp)).toMatchObject({ ok: false });
   });
 
+  it('rejects missing active expense/income categories and invalid colorHex values', () => {
+    const missingIncomeActive = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 1700000000000,
+      wallets: sampleWallets,
+      categories: sampleCategories.map((c) =>
+        c.type === 'income' ? { ...c, isArchived: true } : c,
+      ),
+      transactions: [],
+      settings: sampleSettings,
+    });
+    expect(parseAndValidateBackupJson(missingIncomeActive)).toMatchObject({ ok: false });
+
+    const missingExpenseActive = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 1700000000000,
+      wallets: sampleWallets,
+      categories: sampleCategories.map((c) =>
+        c.type === 'expense' ? { ...c, isArchived: true } : c,
+      ),
+      transactions: [],
+      settings: sampleSettings,
+    });
+    expect(parseAndValidateBackupJson(missingExpenseActive)).toMatchObject({ ok: false });
+
+    const badWalletColor = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 1700000000000,
+      wallets: [{ ...sampleWallets[0], colorHex: 'not-a-hex' }],
+      categories: sampleCategories,
+      transactions: [],
+      settings: sampleSettings,
+    });
+    expect(parseAndValidateBackupJson(badWalletColor)).toMatchObject({ ok: false });
+
+    const badCategoryColor = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 1700000000000,
+      wallets: sampleWallets,
+      categories: [{ ...sampleCategories[0], colorHex: '#FFF' }, sampleCategories[1]],
+      transactions: [],
+      settings: sampleSettings,
+    });
+    expect(parseAndValidateBackupJson(badCategoryColor)).toMatchObject({ ok: false });
+  });
+
   it('generates valid UTF-8 CSV with RFC 4180 quoting and neutralizes spreadsheet formula injection', () => {
     const formulaTx: Transaction = {
       ...sampleTransactions[0],
       id: 'tx_formula',
       note: '=CMD("calc")',
     };
+    const newlineFormulaTx: Transaction = {
+      ...sampleTransactions[0],
+      id: 'tx_nl_formula',
+      note: '\n=HYPERLINK("http://evil")',
+    };
     const csv = generateTransactionsCsv(
-      [...sampleTransactions, formulaTx],
+      [...sampleTransactions, formulaTx, newlineFormulaTx],
       sampleWallets,
       sampleCategories,
     );
@@ -209,5 +259,6 @@ describe('domain/backup', () => {
     expect(csv).toContain('2026-12-30,12:30,Keluar,BCA,,Makan,35000,0,"Ayam geprek, ""pedas""\nbungkus"');
     expect(csv).toContain('2026-12-30,09:05,Pindah,BCA,GoPay,,500000,1000,');
     expect(csv).toContain('2026-12-30,12:30,Keluar,BCA,,Makan,35000,0,"\'=CMD(""calc"")"');
+    expect(csv).toContain('2026-12-30,12:30,Keluar,BCA,,Makan,35000,0,"\'\n=HYPERLINK(""http://evil"")"');
   });
 });

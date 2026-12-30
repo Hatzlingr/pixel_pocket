@@ -53,10 +53,10 @@ export function runMigrations(db: SqlExecutor): void {
   const row = db.getFirstSync<{ user_version: number }>('PRAGMA user_version;');
   const currentVersion = row?.user_version ?? 0;
 
-  if (currentVersion < 1) {
+  if (currentVersion < CURRENT_DB_VERSION) {
     db.withTransactionSync(() => {
       db.execSync(MIGRATION_V1);
-      db.execSync('PRAGMA user_version = 1;');
+      db.execSync(`PRAGMA user_version = ${CURRENT_DB_VERSION};`);
     });
   }
 }

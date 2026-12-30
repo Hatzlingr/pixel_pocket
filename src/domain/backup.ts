@@ -4,6 +4,7 @@ import { AppSettings, Category, Transaction, Wallet } from './types';
 
 export const BACKUP_SCHEMA_VERSION = 1;
 const MAX_EPOCH_MS = 8_640_000_000_000_000;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export interface BackupPayload {
   schemaVersion: number;
@@ -32,6 +33,10 @@ function isNullableString(value: unknown): value is string | null {
 
 function isValidInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+function isValidHexColor(value: unknown): value is string {
+  return typeof value === 'string' && HEX_COLOR_RE.test(value);
 }
 
 function isValidEpochMs(value: unknown): value is number {
@@ -81,7 +86,7 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
       !isValidInt(item.initialBalance) ||
       Math.abs(item.initialBalance) > MAX_AMOUNT_VALUE ||
       !isNonEmptyString(item.iconKey) ||
-      !isNonEmptyString(item.colorHex) ||
+      !isValidHexColor(item.colorHex) ||
       typeof item.isArchived !== 'boolean' ||
       !isValidInt(item.sortOrder) ||
       !isValidEpochMs(item.createdAt)
@@ -113,6 +118,8 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
 
   const categoryMap = new Map<string, Category>();
   const categories: Category[] = [];
+  let activeExpenseCatCount = 0;
+  let activeIncomeCatCount = 0;
 
   for (const item of parsed.categories) {
     if (
@@ -121,7 +128,7 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
       !isNonEmptyString(item.name) ||
       (item.type !== 'expense' && item.type !== 'income') ||
       !isNonEmptyString(item.iconKey) ||
-      !isNonEmptyString(item.colorHex) ||
+      !isValidHexColor(item.colorHex) ||
       typeof item.isArchived !== 'boolean' ||
       !isValidInt(item.sortOrder) ||
       !isValidEpochMs(item.createdAt)
@@ -130,6 +137,10 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
     }
     if (categoryMap.has(item.id)) {
       return { ok: false, error: `ID kategori duplikat: ${item.id}.` };
+    }
+    if (!item.isArchived) {
+      if (item.type === 'expense') activeExpenseCatCount += 1;
+      else activeIncomeCatCount += 1;
     }
     const category: Category = {
       id: item.id,
@@ -143,6 +154,13 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
     };
     categoryMap.set(item.id, category);
     categories.push(category);
+  }
+
+  if (activeExpenseCatCount < 1 || activeIncomeCatCount < 1) {
+    return {
+      ok: false,
+      error: 'Backup harus memiliki minimal 1 kategori pengeluaran aktif dan 1 kategori pemasukan aktif.',
+    };
   }
 
   const txIds = new Set<string>();
@@ -271,7 +289,7 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
 
 function escapeCsvCell(value: string): string {
   // Neutralize spreadsheet formula injection when opened in Excel/Google Sheets
-  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const neutralized = /^[=+\-@\t\r\n]/.test(value) ? `'${value}` : value;
   if (
     neutralized.includes(',') ||
     neutralized.includes('"') ||
