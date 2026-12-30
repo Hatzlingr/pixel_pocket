@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   Modal,
@@ -36,19 +36,27 @@ export function PixelBottomSheet({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardOpenRef = useRef(false);
+  const lastKeyboardHideAtRef = useRef(0);
 
   useEffect(() => {
     if (!visible) {
       setKeyboardHeight(0);
+      keyboardOpenRef.current = false;
       return;
     }
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
     const showSub = Keyboard.addListener(showEvent, (e) => {
+      keyboardOpenRef.current = true;
       setKeyboardHeight(e.endCoordinates?.height ?? 0);
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
+      if (keyboardOpenRef.current) {
+        lastKeyboardHideAtRef.current = Date.now();
+      }
+      keyboardOpenRef.current = false;
       setKeyboardHeight(0);
     });
 
@@ -57,6 +65,19 @@ export function PixelBottomSheet({
       hideSub.remove();
     };
   }, [visible]);
+
+  const handleRequestClose = () => {
+    // On Android, pressing Back while keyboard is open should close ONLY the keyboard, not the sheet
+    const keyboardWasActive =
+      keyboardOpenRef.current ||
+      Keyboard.isVisible() ||
+      Date.now() - lastKeyboardHideAtRef.current < 350;
+    if (keyboardWasActive) {
+      Keyboard.dismiss();
+      return;
+    }
+    onClose();
+  };
 
   const bottomPad =
     keyboardHeight > 0 ? keyboardHeight + 10 : Math.max(14, insets.bottom + 10);
@@ -68,7 +89,7 @@ export function PixelBottomSheet({
       transparent
       statusBarTranslucent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleRequestClose}
     >
       <View style={[styles.backdrop, { paddingBottom: bottomPad, paddingTop: Math.max(24, insets.top + 12) }]}>
         <Pressable
@@ -76,7 +97,10 @@ export function PixelBottomSheet({
           accessibilityRole="button"
           accessibilityLabel="Tutup panel"
           onPress={() => {
-            Keyboard.dismiss();
+            if (keyboardOpenRef.current || Keyboard.isVisible()) {
+              Keyboard.dismiss();
+              return;
+            }
             onClose();
           }}
         />

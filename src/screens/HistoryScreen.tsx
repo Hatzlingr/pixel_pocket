@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { DatePickerButton } from '../components/DatePickerButton';
 import { DateTimePickerField } from '../components/DateTimePickerField';
 import { PagerSafeHorizontalScroll } from '../components/PagerSafeHorizontalScroll';
 import { PixelBottomSheet } from '../components/PixelBottomSheet';
@@ -16,8 +17,13 @@ import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
 import { calculateDailyNetCashflow } from '../domain/accounting';
-import { ADMIN_FEE_CATEGORY_ID } from '../domain/cycle';
-import { formatDayHeader, formatTimeOnly, getLocalDayKey } from '../domain/dateFormat';
+import { ADMIN_FEE_CATEGORY_ID, getCycleRange } from '../domain/cycle';
+import {
+  formatDayHeader,
+  formatShortDate,
+  formatTimeOnly,
+  getLocalDayKey,
+} from '../domain/dateFormat';
 import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
 import { Transaction, TransactionType } from '../domain/types';
 import { useAppStore } from '../state/AppStore';
@@ -29,6 +35,11 @@ interface HistoryScreenProps {
 }
 
 type TypeFilter = 'all' | TransactionType;
+type DatePresetFilter = 'all' | 'today' | '7d' | 'cycle' | 'custom';
+
+function startOfLocalDayMs(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+}
 
 interface DaySection {
   dayKey: string;
@@ -53,6 +64,14 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
 
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [dateFilter, setDateFilter] = useState<DatePresetFilter>('all');
+  const [customRangeMode, setCustomRangeMode] = useState<'single' | 'range'>('single');
+  const [customStartMs, setCustomStartMs] = useState<number>(() => startOfLocalDayMs(new Date()));
+  const [customEndMs, setCustomEndMs] = useState<number>(() => startOfLocalDayMs(new Date()));
+  const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [draftRangeMode, setDraftRangeMode] = useState<'single' | 'range'>('single');
+  const [draftStartMs, setDraftStartMs] = useState<number>(() => startOfLocalDayMs(new Date()));
+  const [draftEndMs, setDraftEndMs] = useState<number>(() => startOfLocalDayMs(new Date()));
   const [searchQuery, setSearchQuery] = useState('');
 
   // Edit transaction sheet state
@@ -80,6 +99,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     if (drilldown) {
       setSelectedWalletId(null);
       setTypeFilter('all');
+      setDateFilter('all');
       setSearchQuery('');
     }
   }, [drilldown]);
@@ -90,14 +110,96 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     activeWallets.every((w) => w.initialBalance === 0);
 
   const hasAnyFilter =
-    Boolean(selectedWalletId) || typeFilter !== 'all' || searchQuery.trim().length > 0 || Boolean(drilldown);
+    Boolean(selectedWalletId) ||
+    typeFilter !== 'all' ||
+    dateFilter !== 'all' ||
+    searchQuery.trim().length > 0 ||
+    Boolean(drilldown);
 
   const resetAllFilters = () => {
     setSelectedWalletId(null);
     setTypeFilter('all');
+    setDateFilter('all');
     setSearchQuery('');
     setDrilldown(null);
   };
+
+  const openCustomDateSheet = () => {
+    setDraftRangeMode(customRangeMode);
+    setDraftStartMs(customStartMs);
+    setDraftEndMs(customEndMs);
+    setDateSheetOpen(true);
+  };
+
+  const applyCustomDateFilter = () => {
+    if (draftRangeMode === 'single') {
+      setCustomRangeMode('single');
+      setCustomStartMs(draftStartMs);
+      setCustomEndMs(draftStartMs);
+    } else {
+      const start = Math.min(draftStartMs, draftEndMs);
+      const end = Math.max(draftStartMs, draftEndMs);
+      setCustomRangeMode('range');
+      setCustomStartMs(start);
+      setCustomEndMs(end);
+    }
+    setDateFilter('custom');
+    setDateSheetOpen(false);
+  };
+
+  const activeDateBounds = useMemo<{ startMs: number; endMs: number } | null>(() => {
+    if (dateFilter === 'all') return null;
+    const now = new Date();
+    const todayStart = startOfLocalDayMs(now);
+    const tomorrowStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      0,
+      0,
+      0,
+    ).getTime();
+
+    if (dateFilter === 'today') {
+      return { startMs: todayStart, endMs: tomorrowStart };
+    }
+    if (dateFilter === '7d') {
+      const sevenStart = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - 6,
+        0,
+        0,
+        0,
+        0,
+      ).getTime();
+      return { startMs: sevenStart, endMs: tomorrowStart };
+    }
+    if (dateFilter === 'cycle') {
+      const r = getCycleRange(now, settings.cycleStartDay, 0);
+      return { startMs: r.startMs, endMs: r.endMs };
+    }
+    const endDay = new Date(customEndMs);
+    const endExclusive = new Date(
+      endDay.getFullYear(),
+      endDay.getMonth(),
+      endDay.getDate() + 1,
+      0,
+      0,
+      0,
+      0,
+    ).getTime();
+    return { startMs: customStartMs, endMs: endExclusive };
+  }, [dateFilter, settings.cycleStartDay, customStartMs, customEndMs]);
+
+  const customDateChipLabel = useMemo(() => {
+    if (dateFilter !== 'custom') return 'Pilih Tanggal';
+    if (customRangeMode === 'single' || getLocalDayKey(customStartMs) === getLocalDayKey(customEndMs)) {
+      return formatShortDate(customStartMs);
+    }
+    return `${formatShortDate(customStartMs)} – ${formatShortDate(customEndMs)}`;
+  }, [dateFilter, customRangeMode, customStartMs, customEndMs]);
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -108,6 +210,11 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       }
       if (typeFilter !== 'all' && tx.type !== typeFilter) {
         return false;
+      }
+      if (activeDateBounds) {
+        if (tx.occurredAt < activeDateBounds.startMs || tx.occurredAt >= activeDateBounds.endMs) {
+          return false;
+        }
       }
       if (drilldown) {
         if (drilldown.startMs !== null && tx.occurredAt < drilldown.startMs) return false;
@@ -129,7 +236,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       }
       return true;
     });
-  }, [transactions, selectedWalletId, typeFilter, drilldown, searchQuery, walletMap, categoryMap]);
+  }, [transactions, selectedWalletId, typeFilter, activeDateBounds, drilldown, searchQuery, walletMap, categoryMap]);
 
   const sections = useMemo<DaySection[]>(() => {
     const now = new Date();
@@ -441,6 +548,37 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
             onPress={() => setTypeFilter(item.key)}
           />
         ))}
+      </PagerSafeHorizontalScroll>
+
+      {/* Date Filter Strip */}
+      <PagerSafeHorizontalScroll contentContainerStyle={styles.filterRow}>
+        {(
+          [
+            { key: 'all', label: 'Semua Waktu' },
+            { key: 'today', label: 'Hari Ini' },
+            { key: '7d', label: '7 Hari' },
+            { key: 'cycle', label: 'Siklus Ini' },
+          ] as const
+        ).map((item) => (
+          <PixelChip
+            key={item.key}
+            palette={palette}
+            label={item.label}
+            active={dateFilter === item.key}
+            activeColor={palette.transfer}
+            activeTextColor={palette.onTransfer}
+            onPress={() => setDateFilter(item.key)}
+          />
+        ))}
+        <PixelChip
+          palette={palette}
+          label={customDateChipLabel}
+          icon="calendar"
+          active={dateFilter === 'custom'}
+          activeColor={palette.transfer}
+          activeTextColor={palette.onTransfer}
+          onPress={openCustomDateSheet}
+        />
       </PagerSafeHorizontalScroll>
     </View>
   );
@@ -765,6 +903,70 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
           valueMs={editOccurredAt}
           onChangeMs={setEditOccurredAt}
         />
+      </PixelBottomSheet>
+
+      {/* Custom Date / Range Filter Sheet */}
+      <PixelBottomSheet
+        visible={dateSheetOpen}
+        palette={palette}
+        title="FILTER TANGGAL"
+        onClose={() => setDateSheetOpen(false)}
+        footer={
+          <View style={styles.editActions}>
+            <PixelButton
+              palette={palette}
+              label="RESET"
+              compact
+              onPress={() => {
+                setDateFilter('all');
+                setDateSheetOpen(false);
+              }}
+              style={{ flex: 1 }}
+            />
+            <PixelButton
+              palette={palette}
+              label="TERAPKAN"
+              icon="check"
+              compact
+              backgroundColor={palette.gold}
+              borderColor={palette.borderStrong}
+              textColor={palette.textOnAccent}
+              onPress={applyCustomDateFilter}
+              style={{ flex: 1.5 }}
+            />
+          </View>
+        }
+      >
+        <View style={styles.editTypeRow}>
+          <PixelChip
+            palette={palette}
+            label="1 Tanggal"
+            active={draftRangeMode === 'single'}
+            onPress={() => setDraftRangeMode('single')}
+          />
+          <PixelChip
+            palette={palette}
+            label="Rentang Tanggal"
+            active={draftRangeMode === 'range'}
+            onPress={() => setDraftRangeMode('range')}
+          />
+        </View>
+
+        <DatePickerButton
+          palette={palette}
+          label={draftRangeMode === 'single' ? 'PILIH TANGGAL' : 'DARI TANGGAL'}
+          valueMs={draftStartMs}
+          onChangeMs={setDraftStartMs}
+        />
+
+        {draftRangeMode === 'range' ? (
+          <DatePickerButton
+            palette={palette}
+            label="SAMPAI TANGGAL"
+            valueMs={draftEndMs}
+            onChangeMs={setDraftEndMs}
+          />
+        ) : null}
       </PixelBottomSheet>
     </View>
   );

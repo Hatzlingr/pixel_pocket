@@ -51,6 +51,8 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
   const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [cycleSectionY, setCycleSectionY] = useState(0);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardOpenRef = useRef(false);
+  const lastKeyboardHideAtRef = useRef(0);
 
   const [catTab, setCatTab] = useState<CategoryType>('expense');
   const [busyTransfer, setBusyTransfer] = useState(false);
@@ -75,12 +77,22 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
       setWalletFormOpen(false);
       setCatFormOpen(false);
       setKeyboardHeight(0);
+      keyboardOpenRef.current = false;
       return;
     }
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const s1 = Keyboard.addListener(showEvent, (e) => setKeyboardHeight(e.endCoordinates?.height ?? 0));
-    const s2 = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    const s1 = Keyboard.addListener(showEvent, (e) => {
+      keyboardOpenRef.current = true;
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const s2 = Keyboard.addListener(hideEvent, () => {
+      if (keyboardOpenRef.current) {
+        lastKeyboardHideAtRef.current = Date.now();
+      }
+      keyboardOpenRef.current = false;
+      setKeyboardHeight(0);
+    });
     return () => {
       s1.remove();
       s2.remove();
@@ -115,13 +127,19 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
   }, [wInitialAbsText, wInitialNegative]);
 
   const handleRequestClose = () => {
-    if (walletFormOpen) {
+    const keyboardWasActive =
+      keyboardOpenRef.current ||
+      Keyboard.isVisible() ||
+      Date.now() - lastKeyboardHideAtRef.current < 350;
+    if (keyboardWasActive) {
       Keyboard.dismiss();
+      return;
+    }
+    if (walletFormOpen) {
       setWalletFormOpen(false);
       return;
     }
     if (catFormOpen) {
-      Keyboard.dismiss();
       setCatFormOpen(false);
       return;
     }
@@ -297,7 +315,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
 
   // --- Settings Updates ---
   const setCycleDay = (nextDay: number) => {
-    const clamped = Math.min(28, Math.max(1, nextDay));
+    const clamped = Math.min(31, Math.max(1, nextDay));
     repo.updateSettings({ cycleStartDay: clamped });
     refresh();
   };
@@ -583,7 +601,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
             </Text>
             <PixelBox palette={palette} contentStyle={styles.prefCard}>
               <Text style={[styles.itemSub, { color: palette.textMuted }]}>
-                Atur sesuai tanggal gajianmu (1–28). Ringkasan bulanan akan mengikuti periode ini.
+                Atur sesuai tanggal gajianmu (1–31). Di bulan lebih pendek (misal Feb), otomatis menyesuaikan akhir bulan.
               </Text>
               <View style={styles.cycleStepper}>
                 <PixelButton
@@ -605,7 +623,7 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
                 />
               </View>
               <View style={styles.inlineRow}>
-                {[1, 25, 28].map((d) => (
+                {[1, 25, 28, 30, 31].map((d) => (
                   <PixelChip
                     key={d}
                     palette={palette}

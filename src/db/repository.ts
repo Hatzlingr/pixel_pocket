@@ -152,7 +152,7 @@ export function createDatabaseRepository(db: SqlExecutor) {
 
     return {
       themeMode,
-      cycleStartDay: Number.isInteger(cycleDay) ? Math.min(28, Math.max(1, cycleDay)) : 1,
+      cycleStartDay: Number.isInteger(cycleDay) ? Math.min(31, Math.max(1, cycleDay)) : 1,
       hideBalances: map.get('hideBalances') === '1',
       gamificationEnabled: (map.get('gamificationEnabled') ?? '1') === '1',
       sfxEnabled: (map.get('sfxEnabled') ?? '1') === '1',

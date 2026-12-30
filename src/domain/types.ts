@@ -40,7 +40,7 @@ export interface Transaction {
 
 export interface AppSettings {
   themeMode: ThemeMode;
-  cycleStartDay: number; // 1..28
+  cycleStartDay: number; // 1..31
   hideBalances: boolean;
   gamificationEnabled: boolean;
   sfxEnabled: boolean;

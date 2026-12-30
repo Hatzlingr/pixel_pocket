@@ -33,6 +33,36 @@ describe('domain/cycle', () => {
       const feb2024 = getCycleRange(localDate(2024, 2, 14), 1, 0);
       expect(feb2024.inclusiveEndDate).toEqual(new Date(2024, 1, 29, 0, 0, 0, 0));
     });
+
+    it('supports cycleStartDay 29, 30, and 31 with contiguous clamping across short months', () => {
+      // cycleStartDay=31 in 2026 (Feb has 28 days):
+      // On Feb 15, 2026 -> cycle started Jan 31, ends exclusively Feb 28 (inclusive Feb 27)
+      const janToFeb = getCycleRange(localDate(2026, 2, 15), 31, 0);
+      expect(janToFeb.startDate).toEqual(new Date(2026, 0, 31, 0, 0, 0, 0));
+      expect(new Date(janToFeb.endMs)).toEqual(new Date(2026, 1, 28, 0, 0, 0, 0));
+      expect(janToFeb.inclusiveEndDate).toEqual(new Date(2026, 1, 27, 0, 0, 0, 0));
+
+      // On Feb 28, 2026 (clamped payday for Feb!) -> cycle starts Feb 28, ends exclusively Mar 31
+      const febToMar = getCycleRange(localDate(2026, 2, 28), 31, 0);
+      expect(febToMar.startDate).toEqual(new Date(2026, 1, 28, 0, 0, 0, 0));
+      expect(new Date(febToMar.endMs)).toEqual(new Date(2026, 2, 31, 0, 0, 0, 0));
+      expect(febToMar.inclusiveEndDate).toEqual(new Date(2026, 2, 30, 0, 0, 0, 0));
+
+      // Exact contiguity: janToFeb.endMs === febToMar.startMs
+      expect(janToFeb.endMs).toBe(febToMar.startMs);
+
+      // Next cycle from febToMar (+1) -> Mar 31 .. Apr 29 (Apr has 30 days -> ends exclusively Apr 30)
+      const marToApr = getCycleRange(localDate(2026, 2, 28), 31, 1);
+      expect(marToApr.startDate).toEqual(new Date(2026, 2, 31, 0, 0, 0, 0));
+      expect(new Date(marToApr.endMs)).toEqual(new Date(2026, 3, 30, 0, 0, 0, 0));
+      expect(marToApr.inclusiveEndDate).toEqual(new Date(2026, 3, 29, 0, 0, 0, 0));
+      expect(febToMar.endMs).toBe(marToApr.startMs);
+
+      // Leap year 2024: cycleStartDay=30 on Feb 29 -> starts Feb 29, ends exclusively Mar 30
+      const leapFeb = getCycleRange(localDate(2024, 2, 29), 30, 0);
+      expect(leapFeb.startDate).toEqual(new Date(2024, 1, 29, 0, 0, 0, 0));
+      expect(new Date(leapFeb.endMs)).toEqual(new Date(2024, 2, 30, 0, 0, 0, 0));
+    });
   });
 
   describe('summarizeCycle', () => {

@@ -26,22 +26,32 @@ export interface CycleSummary {
   incomeBreakdown: CategoryBreakdownItem[];
 }
 
+function clampedDateForMonth(year: number, month0Based: number, targetDay: number): Date {
+  const firstOfMonth = new Date(year, month0Based, 1, 0, 0, 0, 0);
+  const y = firstOfMonth.getFullYear();
+  const m = firstOfMonth.getMonth();
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  return new Date(y, m, Math.min(targetDay, lastDay), 0, 0, 0, 0);
+}
+
 export function getCycleRange(
   anchorDate: Date,
   cycleStartDay: number,
   offsetMonths = 0,
 ): CycleRange {
-  const safeDay = Math.min(28, Math.max(1, Math.trunc(cycleStartDay)));
-  let startYear = anchorDate.getFullYear();
-  let startMonth = anchorDate.getMonth();
+  const safeDay = Math.min(31, Math.max(1, Math.trunc(cycleStartDay)));
+  const anchorYear = anchorDate.getFullYear();
+  const anchorMonth = anchorDate.getMonth();
+  const thisMonthStart = clampedDateForMonth(anchorYear, anchorMonth, safeDay);
 
-  if (anchorDate.getDate() < safeDay) {
-    startMonth -= 1;
+  let baseMonth = anchorMonth;
+  if (anchorDate.getDate() < thisMonthStart.getDate()) {
+    baseMonth -= 1;
   }
-  startMonth += offsetMonths;
+  baseMonth += offsetMonths;
 
-  const startDate = new Date(startYear, startMonth, safeDay, 0, 0, 0, 0);
-  const nextStart = new Date(startDate.getFullYear(), startDate.getMonth() + 1, safeDay, 0, 0, 0, 0);
+  const startDate = clampedDateForMonth(anchorYear, baseMonth, safeDay);
+  const nextStart = clampedDateForMonth(anchorYear, baseMonth + 1, safeDay);
   const inclusiveEndDate = new Date(
     nextStart.getFullYear(),
     nextStart.getMonth(),

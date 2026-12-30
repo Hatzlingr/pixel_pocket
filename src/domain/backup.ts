@@ -224,7 +224,7 @@ export function parseAndValidateBackupJson(rawJson: string): BackupParseResult {
     (s.themeMode !== 'dark_rpg' && s.themeMode !== 'retro_cream') ||
     !isValidInt(s.cycleStartDay) ||
     s.cycleStartDay < 1 ||
-    s.cycleStartDay > 28 ||
+    s.cycleStartDay > 31 ||
     typeof s.hideBalances !== 'boolean' ||
     typeof s.gamificationEnabled !== 'boolean' ||
     typeof s.sfxEnabled !== 'boolean' ||
