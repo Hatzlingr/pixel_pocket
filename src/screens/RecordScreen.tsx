@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -52,18 +52,9 @@ export function RecordScreen() {
 
   const [mode, setMode] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState(0);
-  const [walletId, setWalletId] = useState<string>(() => {
-    const preferred = activeWallets.find((w) => w.id === settings.lastWalletId);
-    return preferred?.id ?? activeWallets[0]?.id ?? '';
-  });
-  const [toWalletId, setToWalletId] = useState<string>(() => {
-    const other = activeWallets.find((w) => w.id !== walletId);
-    return other?.id ?? '';
-  });
-  const [categoryId, setCategoryId] = useState<string>(() => {
-    const preferred = expenseCategories.find((c) => c.id === settings.lastExpenseCategoryId);
-    return preferred?.id ?? expenseCategories[0]?.id ?? '';
-  });
+  const [selectedWalletId, setSelectedWalletId] = useState<string>('');
+  const [selectedToWalletId, setSelectedToWalletId] = useState<string>('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
 
   const [note, setNote] = useState('');
   const [customOccurredAt, setCustomOccurredAt] = useState<number | null>(null);
@@ -76,46 +67,48 @@ export function RecordScreen() {
   const [dateDraftTouched, setDateDraftTouched] = useState(false);
   const [adminFeeText, setAdminFeeText] = useState('');
 
-  useEffect(() => {
-    if (!activeWallets.some((w) => w.id === walletId)) {
-      const next = activeWallets.find((w) => w.id === settings.lastWalletId) ?? activeWallets[0];
-      setWalletId(next?.id ?? '');
+  // Derive valid active selections during render (React 19 best practice: avoids cascading useEffects)
+  const walletId = useMemo(() => {
+    if (selectedWalletId && activeWallets.some((w) => w.id === selectedWalletId)) {
+      return selectedWalletId;
     }
-  }, [activeWallets, walletId, settings.lastWalletId]);
+    const preferred = activeWallets.find((w) => w.id === settings.lastWalletId);
+    return preferred?.id ?? activeWallets[0]?.id ?? '';
+  }, [selectedWalletId, activeWallets, settings.lastWalletId]);
 
-  useEffect(() => {
-    if (mode === 'transfer') {
-      if (!toWalletId || toWalletId === walletId || !activeWallets.some((w) => w.id === toWalletId)) {
-        const other = activeWallets.find((w) => w.id !== walletId);
-        setToWalletId(other?.id ?? '');
-      }
+  const toWalletId = useMemo(() => {
+    if (
+      selectedToWalletId &&
+      selectedToWalletId !== walletId &&
+      activeWallets.some((w) => w.id === selectedToWalletId)
+    ) {
+      return selectedToWalletId;
     }
-  }, [mode, walletId, toWalletId, activeWallets]);
+    const other = activeWallets.find((w) => w.id !== walletId);
+    return other?.id ?? '';
+  }, [selectedToWalletId, walletId, activeWallets]);
 
-  useEffect(() => {
-    if (mode === 'expense') {
-      if (!expenseCategories.some((c) => c.id === categoryId)) {
-        const pref = expenseCategories.find((c) => c.id === settings.lastExpenseCategoryId);
-        setCategoryId(pref?.id ?? expenseCategories[0]?.id ?? '');
-      }
-    } else if (mode === 'income') {
-      if (!incomeCategories.some((c) => c.id === categoryId)) {
-        const pref = incomeCategories.find((c) => c.id === settings.lastIncomeCategoryId);
-        setCategoryId(pref?.id ?? incomeCategories[0]?.id ?? '');
-      }
+  const visibleCategories = mode === 'income' ? incomeCategories : expenseCategories;
+
+  const categoryId = useMemo(() => {
+    if (mode === 'transfer') return '';
+    if (selectedCategoryId && visibleCategories.some((c) => c.id === selectedCategoryId)) {
+      return selectedCategoryId;
     }
+    const preferredId =
+      mode === 'income' ? settings.lastIncomeCategoryId : settings.lastExpenseCategoryId;
+    const preferred = visibleCategories.find((c) => c.id === preferredId);
+    return preferred?.id ?? visibleCategories[0]?.id ?? '';
   }, [
     mode,
-    categoryId,
-    expenseCategories,
-    incomeCategories,
+    selectedCategoryId,
+    visibleCategories,
     settings.lastExpenseCategoryId,
     settings.lastIncomeCategoryId,
   ]);
 
   const currentWallet = activeWallets.find((w) => w.id === walletId);
   const destWallet = activeWallets.find((w) => w.id === toWalletId);
-  const visibleCategories = mode === 'income' ? incomeCategories : expenseCategories;
   const currentCategory = visibleCategories.find((c) => c.id === categoryId);
 
   const modeColor =
@@ -151,8 +144,8 @@ export function RecordScreen() {
     if (!walletId || !toWalletId) return;
     triggerKeyTap(settings.hapticsEnabled);
     const oldFrom = walletId;
-    setWalletId(toWalletId);
-    setToWalletId(oldFrom);
+    setSelectedWalletId(toWalletId);
+    setSelectedToWalletId(oldFrom);
   };
 
   const openDetailModal = () => {
@@ -462,7 +455,7 @@ export function RecordScreen() {
                 activeColor={palette.gold}
                 onPress={() => {
                   triggerKeyTap(settings.hapticsEnabled);
-                  setCategoryId(cat.id);
+                  setSelectedCategoryId(cat.id);
                 }}
               />
             ))}
@@ -517,16 +510,16 @@ export function RecordScreen() {
               key={w.id}
               onPress={() => {
                 if (walletPickerTarget === 'to') {
-                  setToWalletId(w.id);
+                  setSelectedToWalletId(w.id);
                   if (w.id === walletId) {
                     const alt = activeWallets.find((x) => x.id !== w.id);
-                    if (alt) setWalletId(alt.id);
+                    if (alt) setSelectedWalletId(alt.id);
                   }
                 } else {
-                  setWalletId(w.id);
+                  setSelectedWalletId(w.id);
                   if (mode === 'transfer' && w.id === toWalletId) {
                     const alt = activeWallets.find((x) => x.id !== w.id);
-                    if (alt) setToWalletId(alt.id);
+                    if (alt) setSelectedToWalletId(alt.id);
                   }
                 }
                 setWalletPickerTarget(null);

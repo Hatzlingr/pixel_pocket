@@ -39,7 +39,7 @@ export function SummaryScreen({ onJumpToHistory, onOpenCycleSettings }: SummaryS
 
   const [monthOffset, setMonthOffset] = useState(0);
   const [breakdownTab, setBreakdownTab] = useState<'expense' | 'income'>('expense');
-  const todayKey = useTodayKey(snapshot);
+  const todayKey = useTodayKey();
 
   const now = useMemo(() => {
     const [y, m, d] = todayKey.split('-').map(Number);

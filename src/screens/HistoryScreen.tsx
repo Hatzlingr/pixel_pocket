@@ -1,22 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import {
   Alert,
   Keyboard,
   Pressable,
-  ScrollView,
   SectionList,
+  SectionListRenderItemInfo,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { DatePickerButton } from '../components/DatePickerButton';
-import { DateTimePickerField } from '../components/DateTimePickerField';
+import { DateFilterSheet } from '../components/history/DateFilterSheet';
+import { EditTransactionSheet } from '../components/history/EditTransactionSheet';
 import { PagerSafeHorizontalScroll } from '../components/PagerSafeHorizontalScroll';
-import { PixelBottomSheet } from '../components/PixelBottomSheet';
 import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
+import { SaveTransactionInput } from '../db/repository';
 import { calculateDailyNetCashflow } from '../domain/accounting';
 import { ADMIN_FEE_CATEGORY_ID, getCycleRange } from '../domain/cycle';
 import {
@@ -25,7 +25,7 @@ import {
   formatTimeOnly,
   getLocalDayKey,
 } from '../domain/dateFormat';
-import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
+import { formatRupiah } from '../domain/format';
 import { Category, Transaction, TransactionType, Wallet } from '../domain/types';
 import { useTodayKey } from '../hooks/useTodayKey';
 import { useAppStore } from '../state/AppStore';
@@ -50,6 +50,8 @@ interface DaySection {
   dailyNet: number;
   data: Transaction[];
 }
+
+const keyExtractor = (item: Transaction) => item.id;
 
 const DaySectionHeader = React.memo(function DaySectionHeader({
   palette,
@@ -187,53 +189,45 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     showPopup,
   } = useAppStore();
   const { settings, wallets, categories, transactions } = snapshot;
-  const todayKey = useTodayKey(snapshot);
+
+  const todayKey = useTodayKey();
   const now = useMemo(() => {
     const [y, m, d] = todayKey.split('-').map(Number);
     return new Date(y, m - 1, d, 12, 0, 0, 0);
   }, [todayKey]);
 
-  const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
+  const [rawSelectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [dateFilter, setDateFilter] = useState<DatePresetFilter>('all');
   const [customRangeMode, setCustomRangeMode] = useState<'single' | 'range'>('single');
   const [customStartMs, setCustomStartMs] = useState<number>(() => startOfLocalDayMs(new Date()));
   const [customEndMs, setCustomEndMs] = useState<number>(() => startOfLocalDayMs(new Date()));
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
-  const [draftRangeMode, setDraftRangeMode] = useState<'single' | 'range'>('single');
-  const [draftStartMs, setDraftStartMs] = useState<number>(() => startOfLocalDayMs(new Date()));
-  const [draftEndMs, setDraftEndMs] = useState<number>(() => startOfLocalDayMs(new Date()));
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Edit transaction sheet state
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
-  const [editType, setEditType] = useState<TransactionType>('expense');
-  const [editAmountText, setEditAmountText] = useState('');
-  const [editAdminFeeText, setEditAdminFeeText] = useState('');
-  const [editWalletId, setEditWalletId] = useState('');
-  const [editToWalletId, setEditToWalletId] = useState<string | null>(null);
-  const [editCategoryId, setEditCategoryId] = useState<string | null>(null);
-  const [editNote, setEditNote] = useState('');
-  const [editOccurredAt, setEditOccurredAt] = useState<number>(() => Date.now());
 
   const walletMap = useMemo(() => new Map(wallets.map((w) => [w.id, w])), [wallets]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const activeWallets = useMemo(() => wallets.filter((w) => !w.isArchived), [wallets]);
 
-  useEffect(() => {
-    if (selectedWalletId && !activeWallets.some((w) => w.id === selectedWalletId)) {
-      setSelectedWalletId(null);
-    }
-  }, [activeWallets, selectedWalletId]);
+  // Derive valid active wallet filter during render (avoids extra useEffect)
+  const selectedWalletId =
+    rawSelectedWalletId && activeWallets.some((w) => w.id === rawSelectedWalletId)
+      ? rawSelectedWalletId
+      : null;
 
-  useEffect(() => {
+  // Reset local filters immediately when entering from Summary category drilldown
+  const [prevDrilldown, setPrevDrilldown] = useState(drilldown);
+  if (drilldown !== prevDrilldown) {
+    setPrevDrilldown(drilldown);
     if (drilldown) {
       setSelectedWalletId(null);
       setTypeFilter('all');
       setDateFilter('all');
       setSearchQuery('');
     }
-  }, [drilldown]);
+  }
 
   const showInitialBalanceBanner =
     !settings.initialBalanceBannerDismissed &&
@@ -257,27 +251,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
 
   const openCustomDateSheet = () => {
     Keyboard.dismiss();
-    const todayStart = startOfLocalDayMs(now);
-    setDraftRangeMode(dateFilter === 'custom' ? customRangeMode : 'single');
-    setDraftStartMs(dateFilter === 'custom' ? customStartMs : todayStart);
-    setDraftEndMs(dateFilter === 'custom' ? customEndMs : todayStart);
     setDateSheetOpen(true);
-  };
-
-  const applyCustomDateFilter = () => {
-    if (draftRangeMode === 'single') {
-      setCustomRangeMode('single');
-      setCustomStartMs(draftStartMs);
-      setCustomEndMs(draftStartMs);
-    } else {
-      const start = Math.min(draftStartMs, draftEndMs);
-      const end = Math.max(draftStartMs, draftEndMs);
-      setCustomRangeMode('range');
-      setCustomStartMs(start);
-      setCustomEndMs(end);
-    }
-    setDateFilter('custom');
-    setDateSheetOpen(false);
   };
 
   const activeDateBounds = useMemo<{ startMs: number; endMs: number } | null>(() => {
@@ -334,7 +308,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   }, [dateFilter, customRangeMode, customStartMs, customEndMs, now]);
 
   const filteredTransactions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
 
     return transactions.filter((tx) => {
       if (selectedWalletId && tx.walletId !== selectedWalletId && tx.toWalletId !== selectedWalletId) {
@@ -368,7 +342,16 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
       }
       return true;
     });
-  }, [transactions, selectedWalletId, typeFilter, activeDateBounds, drilldown, searchQuery, walletMap, categoryMap]);
+  }, [
+    transactions,
+    selectedWalletId,
+    typeFilter,
+    activeDateBounds,
+    drilldown,
+    deferredSearchQuery,
+    walletMap,
+    categoryMap,
+  ]);
 
   const sections = useMemo<DaySection[]>(() => {
     const groups = new Map<string, Transaction[]>();
@@ -406,111 +389,71 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
   const openEditModal = useCallback((tx: Transaction) => {
     Keyboard.dismiss();
     setEditingTx(tx);
-    setEditType(tx.type);
-    setEditAmountText(String(tx.amount));
-    setEditAdminFeeText(tx.adminFee > 0 ? String(tx.adminFee) : '');
-    setEditWalletId(tx.walletId);
-    setEditToWalletId(tx.toWalletId);
-    setEditCategoryId(tx.categoryId);
-    setEditNote(tx.note ?? '');
-    setEditOccurredAt(tx.occurredAt);
   }, []);
 
-  const parsedEditAmount = useMemo(() => {
-    const c = editAmountText.replace(/[^\d]/g, '');
-    return c ? Number(c) : 0;
-  }, [editAmountText]);
+  const handleSaveEdit = useCallback(
+    (id: string, input: SaveTransactionInput) => {
+      try {
+        repo.updateTransaction(id, input);
+        setEditingTx(null);
+        refresh();
+        showPopup({
+          title: 'TRANSAKSI DIPERBARUI!',
+          message: `Nominal: ${formatRupiah(input.amount)}`,
+          tone: 'success',
+        });
+      } catch (err) {
+        Alert.alert('Gagal menyimpan', err instanceof Error ? err.message : 'Terjadi kesalahan.');
+      }
+    },
+    [repo, refresh, showPopup],
+  );
 
-  const parsedEditFee = useMemo(() => {
-    const c = editAdminFeeText.replace(/[^\d]/g, '');
-    return c ? Number(c) : 0;
-  }, [editAdminFeeText]);
-
-  const handleSaveEdit = () => {
-    if (!editingTx) return;
-    if (!Number.isSafeInteger(parsedEditAmount) || parsedEditAmount <= 0 || parsedEditAmount > MAX_AMOUNT_VALUE) {
-      Alert.alert('Nominal tidak valid', 'Masukkan angka bulat lebih dari 0.');
-      return;
-    }
-    if (!Number.isSafeInteger(parsedEditFee) || parsedEditFee < 0 || parsedEditFee > MAX_AMOUNT_VALUE) {
-      Alert.alert('Biaya admin tidak valid', 'Masukkan angka bulat positif.');
-      return;
-    }
-
-    try {
-      repo.updateTransaction(editingTx.id, {
-        type: editType,
-        amount: parsedEditAmount,
-        adminFee: editType === 'transfer' ? parsedEditFee : 0,
-        walletId: editWalletId,
-        toWalletId: editType === 'transfer' ? editToWalletId : null,
-        categoryId: editType === 'transfer' ? null : editCategoryId,
-        note: editNote.trim() || null,
-        occurredAt: editOccurredAt,
-      });
-      setEditingTx(null);
-      refresh();
-      showPopup({
-        title: 'TRANSAKSI DIPERBARUI!',
-        message: `Nominal: ${formatRupiah(parsedEditAmount)}`,
-        tone: 'success',
-      });
-    } catch (err) {
-      Alert.alert('Gagal menyimpan', err instanceof Error ? err.message : 'Terjadi kesalahan.');
-    }
-  };
-
-  const handleDeleteEdit = () => {
-    if (!editingTx) return;
-    const deletedAmt = editingTx.amount;
-    Alert.alert('Hapus Transaksi?', 'Transaksi ini akan dihapus permanen dan saldo akan dihitung ulang.', [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: () => {
-          repo.deleteTransaction(editingTx.id);
-          setEditingTx(null);
-          refresh();
-          showPopup({
-            title: 'TRANSAKSI DIHAPUS',
-            message: `Catatan sebesar ${formatRupiah(deletedAmt)} telah dihapus dan saldo disesuaikan.`,
-            tone: 'warning',
-          });
+  const handleDeleteEdit = useCallback(
+    (tx: Transaction) => {
+      Alert.alert('Hapus Transaksi?', 'Transaksi ini akan dihapus permanen dan saldo akan dihitung ulang.', [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: () => {
+            repo.deleteTransaction(tx.id);
+            setEditingTx(null);
+            refresh();
+            showPopup({
+              title: 'TRANSAKSI DIHAPUS',
+              message: `Catatan sebesar ${formatRupiah(tx.amount)} telah dihapus dan saldo disesuaikan.`,
+              tone: 'warning',
+            });
+          },
         },
-      },
-    ]);
-  };
+      ]);
+    },
+    [repo, refresh, showPopup],
+  );
 
-  const editableWallets = useMemo(() => {
-    const list = [...activeWallets];
-    if (editingTx) {
-      const fromW = walletMap.get(editingTx.walletId);
-      if (fromW && fromW.isArchived && !list.some((w) => w.id === fromW.id)) list.push(fromW);
-      if (editingTx.toWalletId) {
-        const toW = walletMap.get(editingTx.toWalletId);
-        if (toW && toW.isArchived && !list.some((w) => w.id === toW.id)) list.push(toW);
-      }
-    }
-    return list;
-  }, [activeWallets, editingTx, walletMap]);
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: DaySection }) => (
+      <DaySectionHeader palette={palette} title={section.title} dailyNet={section.dailyNet} />
+    ),
+    [palette],
+  );
 
-  const editableCategories = useMemo(() => {
-    if (editType === 'transfer') return [];
-    const list = categories.filter((c) => c.type === editType && !c.isArchived);
-    if (editingTx?.categoryId) {
-      const existing = categoryMap.get(editingTx.categoryId);
-      if (
-        existing &&
-        existing.type === editType &&
-        existing.isArchived &&
-        !list.some((c) => c.id === existing.id)
-      ) {
-        list.push(existing);
-      }
-    }
-    return list;
-  }, [categories, editType, editingTx, categoryMap]);
+  const renderItem = useCallback(
+    ({ item }: SectionListRenderItemInfo<Transaction, DaySection>) => (
+      <TransactionRow
+        item={item}
+        palette={palette}
+        fromWallet={walletMap.get(item.walletId)}
+        toWallet={item.toWalletId ? walletMap.get(item.toWalletId) : undefined}
+        category={item.categoryId ? categoryMap.get(item.categoryId) : undefined}
+        onPress={openEditModal}
+      />
+    ),
+    [palette, walletMap, categoryMap, openEditModal],
+  );
+
+  const todayStartMs = startOfLocalDayMs(now);
 
   const listHeader = (
     <View style={styles.headerWrap}>
@@ -579,7 +522,7 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         </View>
       ) : null}
 
-      {/* Horizontal Wallet Cards — PagerSafeHorizontalScroll fixes Android PagerView conflict */}
+      {/* Horizontal Wallet Cards */}
       <PagerSafeHorizontalScroll contentContainerStyle={styles.walletStrip}>
         {activeWallets.map((w) => {
           const active = selectedWalletId === w.id;
@@ -732,25 +675,14 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
       <SectionList
         sections={sections}
-        keyExtractor={(item) => item.id}
+        keyExtractor={keyExtractor}
         ListHeaderComponent={listHeader}
         contentContainerStyle={styles.listContent}
         stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        renderSectionHeader={({ section }) => (
-          <DaySectionHeader palette={palette} title={section.title} dailyNet={section.dailyNet} />
-        )}
-        renderItem={({ item }) => (
-          <TransactionRow
-            item={item}
-            palette={palette}
-            fromWallet={walletMap.get(item.walletId)}
-            toWallet={item.toWalletId ? walletMap.get(item.toWalletId) : undefined}
-            category={item.categoryId ? categoryMap.get(item.categoryId) : undefined}
-            onPress={openEditModal}
-          />
-        )}
+        renderSectionHeader={renderSectionHeader}
+        renderItem={renderItem}
         ListEmptyComponent={
           <PixelBox palette={palette} contentStyle={styles.emptyBox}>
             <PixelIcon name="coin" size={28} color={palette.textMuted} />
@@ -779,262 +711,35 @@ export function HistoryScreen({ onOpenSettings }: HistoryScreenProps) {
         }
       />
 
-      {/* Edit / Delete Transaction Sheet — Keyboard-aware with Date + Time picker */}
-      <PixelBottomSheet
-        visible={editingTx !== null}
+      <EditTransactionSheet
+        transaction={editingTx}
         palette={palette}
-        title="EDIT TRANSAKSI"
+        wallets={wallets}
+        categories={categories}
         onClose={() => setEditingTx(null)}
-        footer={
-          <View style={styles.editActions}>
-            <PixelButton
-              palette={palette}
-              label="HAPUS"
-              icon="trash"
-              backgroundColor={palette.expense}
-              borderColor={palette.expenseBorder}
-              textColor={palette.onExpense}
-              onPress={handleDeleteEdit}
-              style={{ flex: 1 }}
-            />
-            <PixelButton
-              palette={palette}
-              label="SIMPAN"
-              icon="check"
-              backgroundColor={palette.income}
-              borderColor={palette.incomeBorder}
-              textColor={palette.onIncome}
-              onPress={handleSaveEdit}
-              style={{ flex: 1.5 }}
-            />
-          </View>
-        }
-      >
-        <View style={styles.editTypeRow}>
-          {(['expense', 'income', 'transfer'] as const).map((t) => (
-            <PixelChip
-              key={t}
-              palette={palette}
-              label={t === 'expense' ? 'Keluar' : t === 'income' ? 'Masuk' : 'Pindah'}
-              active={editType === t}
-              onPress={() => {
-                if (t === editType) return;
-                setEditType(t);
-                if (t === 'transfer') {
-                  setEditCategoryId(null);
-                  if (!editToWalletId || editToWalletId === editWalletId) {
-                    const alt = editableWallets.find((w) => w.id !== editWalletId);
-                    setEditToWalletId(alt?.id ?? null);
-                  }
-                } else {
-                  const firstCat = categories.find((c) => c.type === t && !c.isArchived);
-                  setEditCategoryId(firstCat?.id ?? null);
-                }
-              }}
-            />
-          ))}
-        </View>
+        onSave={handleSaveEdit}
+        onDelete={handleDeleteEdit}
+      />
 
-        <View style={styles.fieldRowBetween}>
-          <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>NOMINAL (RUPIAH)</Text>
-          {parsedEditAmount > 0 ? (
-            <Text style={[styles.previewAmt, { color: palette.gold }]}>
-              = {formatRupiah(parsedEditAmount)}
-            </Text>
-          ) : null}
-        </View>
-        <TextInput
-          value={editAmountText}
-          onChangeText={setEditAmountText}
-          accessibilityLabel="Nominal transaksi dalam rupiah"
-          keyboardType="number-pad"
-          style={[
-            styles.input,
-            { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-          ]}
-        />
-
-        <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>
-          {editType === 'transfer' ? 'DOMPET ASAL' : 'DOMPET'}
-        </Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.chipList}
-        >
-          {editableWallets.map((w) => (
-            <PixelChip
-              key={w.id}
-              palette={palette}
-              label={w.isArchived ? `${w.name} (Arsip)` : w.name}
-              icon={w.iconKey}
-              active={editWalletId === w.id}
-              onPress={() => {
-                setEditWalletId(w.id);
-                if (editType === 'transfer' && w.id === editToWalletId) {
-                  const alt = editableWallets.find((x) => x.id !== w.id);
-                  setEditToWalletId(alt?.id ?? null);
-                }
-              }}
-            />
-          ))}
-        </ScrollView>
-
-        {editType === 'transfer' ? (
-          <>
-            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>DOMPET TUJUAN</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipList}
-            >
-              {editableWallets.map((w) => (
-                <PixelChip
-                  key={w.id}
-                  palette={palette}
-                  label={w.isArchived ? `${w.name} (Arsip)` : w.name}
-                  icon={w.iconKey}
-                  active={editToWalletId === w.id}
-                  onPress={() => {
-                    setEditToWalletId(w.id);
-                    if (w.id === editWalletId) {
-                      const alt = editableWallets.find((x) => x.id !== w.id);
-                      if (alt) setEditWalletId(alt.id);
-                    }
-                  }}
-                />
-              ))}
-            </ScrollView>
-
-            <View style={styles.fieldRowBetween}>
-              <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>BIAYA ADMIN</Text>
-              {parsedEditFee > 0 ? (
-                <Text style={[styles.previewAmt, { color: palette.gold }]}>
-                  = {formatRupiah(parsedEditFee)}
-                </Text>
-              ) : null}
-            </View>
-            <TextInput
-              value={editAdminFeeText}
-              onChangeText={setEditAdminFeeText}
-              accessibilityLabel="Biaya admin pindah saldo"
-              keyboardType="number-pad"
-              placeholder="0"
-              placeholderTextColor={palette.textMuted}
-              style={[
-                styles.input,
-                { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-              ]}
-            />
-          </>
-        ) : (
-          <>
-            <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>KATEGORI</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipList}
-            >
-              {editableCategories.map((c) => (
-                <PixelChip
-                  key={c.id}
-                  palette={palette}
-                  label={c.isArchived ? `${c.name} (Arsip)` : c.name}
-                  icon={c.iconKey}
-                  active={editCategoryId === c.id}
-                  onPress={() => setEditCategoryId(c.id)}
-                />
-              ))}
-            </ScrollView>
-          </>
-        )}
-
-        <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>CATATAN</Text>
-        <TextInput
-          value={editNote}
-          onChangeText={setEditNote}
-          accessibilityLabel="Catatan transaksi"
-          placeholder="Catatan opsional"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-          ]}
-        />
-
-        <DateTimePickerField
-          palette={palette}
-          valueMs={editOccurredAt}
-          onChangeMs={setEditOccurredAt}
-        />
-      </PixelBottomSheet>
-
-      {/* Custom Date / Range Filter Sheet */}
-      <PixelBottomSheet
+      <DateFilterSheet
         visible={dateSheetOpen}
         palette={palette}
-        title="FILTER TANGGAL"
+        initialMode={dateFilter === 'custom' ? customRangeMode : 'single'}
+        initialStartMs={dateFilter === 'custom' ? customStartMs : todayStartMs}
+        initialEndMs={dateFilter === 'custom' ? customEndMs : todayStartMs}
         onClose={() => setDateSheetOpen(false)}
-        footer={
-          <View style={styles.editActions}>
-            <PixelButton
-              palette={palette}
-              label="RESET"
-              compact
-              onPress={() => {
-                setDateFilter('all');
-                setDateSheetOpen(false);
-              }}
-              style={{ flex: 1 }}
-            />
-            <PixelButton
-              palette={palette}
-              label="TERAPKAN"
-              icon="check"
-              compact
-              backgroundColor={palette.gold}
-              borderColor={palette.borderStrong}
-              textColor={palette.textOnAccent}
-              onPress={applyCustomDateFilter}
-              style={{ flex: 1.5 }}
-            />
-          </View>
-        }
-      >
-        <View style={styles.editTypeRow}>
-          <PixelChip
-            palette={palette}
-            label="1 Tanggal"
-            active={draftRangeMode === 'single'}
-            onPress={() => setDraftRangeMode('single')}
-          />
-          <PixelChip
-            palette={palette}
-            label="Rentang Tanggal"
-            active={draftRangeMode === 'range'}
-            onPress={() => setDraftRangeMode('range')}
-          />
-        </View>
-
-        <DatePickerButton
-          palette={palette}
-          label={draftRangeMode === 'single' ? 'PILIH TANGGAL' : 'DARI TANGGAL'}
-          valueMs={draftStartMs}
-          onChangeMs={setDraftStartMs}
-        />
-
-        {draftRangeMode === 'range' ? (
-          <DatePickerButton
-            palette={palette}
-            label="SAMPAI TANGGAL"
-            valueMs={draftEndMs}
-            onChangeMs={setDraftEndMs}
-          />
-        ) : null}
-      </PixelBottomSheet>
+        onReset={() => {
+          setDateFilter('all');
+          setDateSheetOpen(false);
+        }}
+        onApply={(mode, startMs, endMs) => {
+          setCustomRangeMode(mode);
+          setCustomStartMs(startMs);
+          setCustomEndMs(endMs);
+          setDateFilter('custom');
+          setDateSheetOpen(false);
+        }}
+      />
     </View>
   );
 }
@@ -1267,42 +972,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 19,
-  },
-  editTypeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  chipList: {
-    gap: 6,
-    paddingVertical: 2,
-  },
-  fieldRowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  fieldLabel: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 11,
-    letterSpacing: 0.5,
-    marginTop: 4,
-  },
-  previewAmt: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  input: {
-    borderWidth: 2,
-    minHeight: 48,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    fontFamily: FONTS.body,
-    fontSize: 14,
-  },
-  editActions: {
-    flexDirection: 'row',
-    gap: 10,
   },
 });

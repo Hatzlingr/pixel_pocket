@@ -2,7 +2,7 @@ import { SqlExecutor, SqlParam } from '../../src/db/executor';
 
 // Uses Node 24's built-in SQLite engine so tests run against real SQLite (FKs, CHECKs, transactions)
 // without native compilation overhead.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { DatabaseSync } = require('node:sqlite') as {
   DatabaseSync: new (path: string) => {
     exec(sql: string): void;

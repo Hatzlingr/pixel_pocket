@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { getLocalDayKey, parseLocalDateInput } from '../domain/dateFormat';
 import { PixelPalette } from '../theme/palettes';
@@ -18,17 +18,13 @@ export function DatePickerButton({
   onChangeMs,
 }: DatePickerButtonProps) {
   const dayKey = getLocalDayKey(valueMs);
-  const [draftText, setDraftText] = useState(dayKey);
-
-  useEffect(() => {
-    setDraftText(dayKey);
-  }, [dayKey]);
+  const [draftText, setDraftText] = useState<string | null>(null);
 
   return (
     <View style={styles.wrap}>
       <Text style={[styles.label, { color: palette.textMuted }]}>{label}</Text>
       <TextInput
-        value={draftText}
+        value={draftText ?? dayKey}
         onChangeText={(text) => {
           setDraftText(text);
           const parsed = parseLocalDateInput(text, valueMs);
@@ -37,7 +33,7 @@ export function DatePickerButton({
             onChangeMs(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime());
           }
         }}
-        onBlur={() => setDraftText(dayKey)}
+        onBlur={() => setDraftText(null)}
         accessibilityLabel={label}
         placeholder="YYYY-MM-DD"
         placeholderTextColor={palette.textMuted}

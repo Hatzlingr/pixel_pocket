@@ -4,21 +4,19 @@ import { Keyboard, Platform } from 'react-native';
 const KEYBOARD_HIDE_GRACE_MS = 350;
 
 export function useKeyboardSheetState(active: boolean) {
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [rawKeyboardHeight, setRawKeyboardHeight] = useState(0);
   const keyboardOpenRef = useRef(false);
   const lastKeyboardHideAtRef = useRef(0);
 
   useEffect(() => {
     if (!active) {
-      setKeyboardHeight(0);
       keyboardOpenRef.current = false;
-      return;
+      return undefined;
     }
 
     const initialHeight = Keyboard.metrics?.()?.height ?? 0;
     if (initialHeight > 0 || Keyboard.isVisible()) {
       keyboardOpenRef.current = true;
-      setKeyboardHeight(initialHeight);
     }
 
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -26,14 +24,14 @@ export function useKeyboardSheetState(active: boolean) {
 
     const showSub = Keyboard.addListener(showEvent, (e) => {
       keyboardOpenRef.current = true;
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+      setRawKeyboardHeight(e.endCoordinates?.height ?? 0);
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       if (keyboardOpenRef.current) {
         lastKeyboardHideAtRef.current = Date.now();
       }
       keyboardOpenRef.current = false;
-      setKeyboardHeight(0);
+      setRawKeyboardHeight(0);
     });
 
     return () => {
@@ -53,6 +51,8 @@ export function useKeyboardSheetState(active: boolean) {
     }
     return false;
   }, []);
+
+  const keyboardHeight = active ? (rawKeyboardHeight || (Keyboard.metrics?.()?.height ?? 0)) : 0;
 
   return { keyboardHeight, dismissKeyboardIfActive };
 }

@@ -1,8 +1,7 @@
-import { createAudioPlayer, AudioPlayer } from 'expo-audio';
+import { AudioPlayer, createAudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const BLIP_ASSET = require('../../assets/sounds/blip.wav');
+import BLIP_ASSET from '../../assets/sounds/blip.wav';
 
 let blipPlayer: AudioPlayer | null = null;
 
@@ -15,6 +14,17 @@ function getBlipPlayer(): AudioPlayer | null {
     }
   }
   return blipPlayer;
+}
+
+export function releaseSaveSound(): void {
+  if (!blipPlayer) return;
+  try {
+    blipPlayer.release();
+  } catch {
+    // Ignore audio release errors
+  } finally {
+    blipPlayer = null;
+  }
 }
 
 export function triggerKeyTap(hapticsEnabled: boolean): void {

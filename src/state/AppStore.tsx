@@ -103,9 +103,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <AppStoreContext.Provider value={value}>
-      <PopupStateContext.Provider value={popup}>{children}</PopupStateContext.Provider>
-    </AppStoreContext.Provider>
+    <AppStoreContext value={value}>
+      <PopupStateContext value={popup}>{children}</PopupStateContext>
+    </AppStoreContext>
   );
 }
 

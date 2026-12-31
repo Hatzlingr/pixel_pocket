@@ -8,10 +8,12 @@ import {
 } from '@expo-google-fonts/silkscreen';
 import { VT323_400Regular } from '@expo-google-fonts/vt323';
 import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Appearance, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { PixelPopup } from './src/components/PixelPopup';
 import { ScreenPager } from './src/components/ScreenPager';
 import { TopNavBar } from './src/components/TopNavBar';
@@ -20,6 +22,10 @@ import { RecordScreen } from './src/screens/RecordScreen';
 import { SettingsModal, SettingsSectionTarget } from './src/screens/SettingsModal';
 import { SummaryScreen } from './src/screens/SummaryScreen';
 import { AppStoreProvider, useAppStore, usePopupState } from './src/state/AppStore';
+
+if (Platform.OS !== 'web') {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+}
 
 function PopupHost() {
   const { palette, dismissPopup } = useAppStore();
@@ -128,7 +134,16 @@ export default function App() {
     PlusJakartaSans_700Bold,
   });
 
+  useEffect(() => {
+    if (Platform.OS !== 'web' && (fontsLoaded || fontError)) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontsLoaded, fontError]);
+
   if (!fontsLoaded && !fontError) {
+    if (Platform.OS !== 'web') {
+      return null;
+    }
     return (
       <View style={styles.loading}>
         <Text style={styles.loadingText}>PIXEL POCKET</Text>
@@ -137,11 +152,13 @@ export default function App() {
   }
 
   return (
-    <SafeAreaProvider>
-      <AppStoreProvider>
-        <AppShell />
-      </AppStoreProvider>
-    </SafeAreaProvider>
+    <ErrorBoundary>
+      <SafeAreaProvider>
+        <AppStoreProvider>
+          <AppShell />
+        </AppStoreProvider>
+      </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -18,6 +18,7 @@ Every change and pull request should keep these four guarantees intact:
 3. Before opening a pull request, make sure typechecking and the full test suite pass:
 
 ```bash
+npm run lint
 npm run typecheck
 npm test
 ```

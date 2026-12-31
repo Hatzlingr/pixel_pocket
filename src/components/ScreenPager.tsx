@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import PagerView from 'react-native-pager-view';
 import { useReduceMotion } from '../hooks/useReduceMotion';
@@ -43,8 +43,13 @@ export function ScreenPager({ activePage, onPageSelected, pages }: ScreenPagerPr
     pagerRef.current?.setScrollEnabled(true);
   }, [activePage, reduceMotion]);
 
+  const pagerControlValue = useMemo(
+    () => ({ setPagerScrollEnabled }),
+    [setPagerScrollEnabled],
+  );
+
   return (
-    <PagerControlContext.Provider value={{ setPagerScrollEnabled }}>
+    <PagerControlContext value={pagerControlValue}>
       <PagerView
         ref={pagerRef}
         style={styles.pager}
@@ -66,7 +71,7 @@ export function ScreenPager({ activePage, onPageSelected, pages }: ScreenPagerPr
           {pages[2]}
         </View>
       </PagerView>
-    </PagerControlContext.Provider>
+    </PagerControlContext>
   );
 }
 

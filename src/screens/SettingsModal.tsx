@@ -2,13 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   BackHandler,
-  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,27 +14,28 @@ import { PixelBox } from '../components/PixelBox';
 import { PixelButton } from '../components/PixelButton';
 import { PixelChip } from '../components/PixelChip';
 import {
+  CategoryFormOverlay,
+  CategoryFormValues,
+} from '../components/settings/CategoryFormOverlay';
+import {
+  WalletFormOverlay,
+  WalletFormValues,
+} from '../components/settings/WalletFormOverlay';
+import {
   generateTransactionsCsv,
   parseAndValidateBackupJson,
   serializeBackupJson,
 } from '../domain/backup';
 import { getLocalDayKey } from '../domain/dateFormat';
-import { formatRupiah, MAX_AMOUNT_VALUE } from '../domain/format';
+import { formatRupiah } from '../domain/format';
 import { Category, CategoryType, Wallet } from '../domain/types';
 import { useKeyboardSheetState } from '../hooks/useKeyboardSheetState';
 import { useReduceMotion } from '../hooks/useReduceMotion';
+import { releaseSaveSound } from '../services/feedback';
 import { exportTextFile, pickTextFile } from '../services/fileTransfer';
 import { useAppStore } from '../state/AppStore';
-import {
-  CATEGORY_ICON_OPTIONS,
-  PixelIcon,
-  WALLET_ICON_OPTIONS,
-} from '../theme/icons';
-import {
-  resolveSwatchColor,
-  SWATCH_COLOR_LABELS,
-  SWATCH_COLORS,
-} from '../theme/palettes';
+import { PixelIcon } from '../theme/icons';
+import { resolveSwatchColor } from '../theme/palettes';
 import { FONTS } from '../theme/typography';
 
 export type SettingsSectionTarget = 'top' | 'cycle';
@@ -57,31 +56,22 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
 
   const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [cycleSectionY, setCycleSectionY] = useState(0);
-
   const [catTab, setCatTab] = useState<CategoryType>('expense');
   const [busyTransfer, setBusyTransfer] = useState(false);
 
-  // In-modal overlay editors (avoids nested Android <Modal> bugs)
   const [walletFormOpen, setWalletFormOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
-  const [wName, setWName] = useState('');
-  const [wInitialAbsText, setWInitialAbsText] = useState('0');
-  const [wInitialNegative, setWInitialNegative] = useState(false);
-  const [wIcon, setWIcon] = useState('wallet');
-  const [wColor, setWColor] = useState<string>(SWATCH_COLORS[0]);
-
   const [catFormOpen, setCatFormOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
-  const [cName, setCName] = useState('');
-  const [cIcon, setCIcon] = useState('coffee');
-  const [cColor, setCColor] = useState<string>(SWATCH_COLORS[3]);
+  const [prevVisible, setPrevVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (!visible) {
       setWalletFormOpen(false);
       setCatFormOpen(false);
     }
-  }, [visible]);
+  }
 
   useEffect(() => {
     if (visible && initialSection === 'cycle' && cycleSectionY > 0) {
@@ -107,12 +97,6 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     [categories, catTab],
   );
 
-  const parsedInitialBalance = useMemo(() => {
-    const clean = wInitialAbsText.replace(/[^\d]/g, '');
-    const mag = clean ? Math.trunc(Number(clean)) : 0;
-    return wInitialNegative && mag > 0 ? -mag : mag;
-  }, [wInitialAbsText, wInitialNegative]);
-
   const handleRequestClose = useCallback(() => {
     if (dismissKeyboardIfActive()) return;
     if (walletFormOpen) {
@@ -135,60 +119,28 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     return () => sub.remove();
   }, [visible, handleRequestClose]);
 
-  // --- Wallet Handlers ---
   const openNewWallet = () => {
     setEditingWallet(null);
-    setWName('');
-    setWInitialAbsText('0');
-    setWInitialNegative(false);
-    setWIcon('wallet');
-    setWColor(SWATCH_COLORS[0]);
     setWalletFormOpen(true);
   };
 
   const openEditWallet = (w: Wallet) => {
     setEditingWallet(w);
-    setWName(w.name);
-    setWInitialAbsText(String(Math.abs(w.initialBalance)));
-    setWInitialNegative(w.initialBalance < 0);
-    setWIcon(w.iconKey);
-    setWColor(w.colorHex);
     setWalletFormOpen(true);
   };
 
-  const saveWallet = () => {
-    const trimmed = wName.trim();
-    if (!trimmed) {
-      Alert.alert('Nama wajib diisi', 'Masukkan nama dompet (contoh: BCA, GoPay, Tunai).');
-      return;
-    }
-    if (!Number.isSafeInteger(parsedInitialBalance) || Math.abs(parsedInitialBalance) > MAX_AMOUNT_VALUE) {
-      Alert.alert('Saldo awal tidak valid', 'Masukkan angka bulat maksimal 12 digit.');
-      return;
-    }
-
+  const handleSaveWallet = (values: WalletFormValues) => {
     try {
       if (editingWallet) {
-        repo.updateWallet(editingWallet.id, {
-          name: trimmed,
-          initialBalance: parsedInitialBalance,
-          iconKey: wIcon,
-          colorHex: wColor,
-        });
+        repo.updateWallet(editingWallet.id, values);
       } else {
-        repo.createWallet({
-          name: trimmed,
-          initialBalance: parsedInitialBalance,
-          iconKey: wIcon,
-          colorHex: wColor,
-        });
+        repo.createWallet(values);
       }
-      Keyboard.dismiss();
       setWalletFormOpen(false);
       refresh();
       showPopup({
         title: editingWallet ? 'DOMPET DIPERBARUI!' : 'DOMPET DITAMBAHKAN!',
-        message: `${trimmed} (Saldo awal: ${formatRupiah(parsedInitialBalance)})`,
+        message: `${values.name} (Saldo awal: ${formatRupiah(values.initialBalance)})`,
         tone: 'success',
       });
     } catch (err) {
@@ -229,41 +181,28 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     ]);
   };
 
-  // --- Category Handlers ---
   const openNewCategory = () => {
     setEditingCat(null);
-    setCName('');
-    setCIcon(catTab === 'expense' ? 'coffee' : 'coin');
-    setCColor(catTab === 'expense' ? '#E6485A' : '#4CC97A');
     setCatFormOpen(true);
   };
 
   const openEditCategory = (c: Category) => {
     setEditingCat(c);
-    setCName(c.name);
-    setCIcon(c.iconKey);
-    setCColor(c.colorHex);
     setCatFormOpen(true);
   };
 
-  const saveCategory = () => {
-    const trimmed = cName.trim();
-    if (!trimmed) {
-      Alert.alert('Nama wajib diisi', 'Masukkan nama kategori.');
-      return;
-    }
+  const handleSaveCategory = (values: CategoryFormValues) => {
     try {
       if (editingCat) {
-        repo.updateCategory(editingCat.id, { name: trimmed, iconKey: cIcon, colorHex: cColor });
+        repo.updateCategory(editingCat.id, values);
       } else {
-        repo.createCategory({ name: trimmed, type: catTab, iconKey: cIcon, colorHex: cColor });
+        repo.createCategory({ ...values, type: catTab });
       }
-      Keyboard.dismiss();
       setCatFormOpen(false);
       refresh();
       showPopup({
         title: editingCat ? 'KATEGORI DIPERBARUI!' : 'KATEGORI DITAMBAHKAN!',
-        message: `Kategori "${trimmed}" siap dipakai.`,
+        message: `Kategori "${values.name}" siap dipakai.`,
         tone: 'success',
       });
     } catch (err) {
@@ -302,13 +241,11 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
     );
   };
 
-  // --- Settings Updates ---
   const setCycleDay = (nextDay: number) => {
     const clamped = Math.min(31, Math.max(1, nextDay));
     updateSettings({ cycleStartDay: clamped });
   };
 
-  // --- Offline Backup & Export ---
   const handleExportJson = async () => {
     setBusyTransfer(true);
     try {
@@ -401,12 +338,11 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
   }
 
   const anySubOverlayOpen = walletFormOpen || catFormOpen;
+  const overlayBottomPad =
+    keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12);
 
   return (
-    <View
-      style={[styles.modalRoot, { backgroundColor: palette.bg }]}
-      accessibilityViewIsModal
-    >
+    <View style={[styles.modalRoot, { backgroundColor: palette.bg }]} accessibilityViewIsModal>
       <View
         style={styles.safe}
         importantForAccessibility={anySubOverlayOpen ? 'no-hide-descendants' : 'auto'}
@@ -686,7 +622,10 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
               </View>
               <Switch
                 value={settings.sfxEnabled}
-                onValueChange={(v) => updateSettings({ sfxEnabled: v })}
+                onValueChange={(v) => {
+                  updateSettings({ sfxEnabled: v });
+                  if (!v) releaseSaveSound();
+                }}
                 accessibilityLabel="Aktifkan suara 8-bit"
                 thumbColor={palette.gold}
                 trackColor={{ false: palette.inset, true: palette.income }}
@@ -749,246 +688,24 @@ export function SettingsModal({ visible, initialSection = 'top', onClose }: Sett
         </ScrollView>
       </View>
 
-        {/* In-Modal Overlay for Wallet Add/Edit (avoids nested Android <Modal> + lifts cleanly above keyboard) */}
-        {walletFormOpen ? (
-          <View
-            accessibilityViewIsModal
-            style={[
-              styles.overlayBackdrop,
-              {
-                backgroundColor: palette.scrim,
-                paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12),
-              },
-            ]}
-          >
-            <ScrollView
-              contentContainerStyle={styles.overlayScroll}
-              keyboardShouldPersistTaps="handled"
-              bounces={false}
-            >
-              <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.dialogBody}>
-                <Text style={[styles.sectionTitle, { color: palette.gold }]}>
-                  {editingWallet ? 'EDIT DOMPET' : 'TAMBAH DOMPET'}
-                </Text>
+      <WalletFormOverlay
+        visible={walletFormOpen}
+        editingWallet={editingWallet}
+        palette={palette}
+        paddingBottom={overlayBottomPad}
+        onCancel={() => setWalletFormOpen(false)}
+        onSave={handleSaveWallet}
+      />
 
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>NAMA DOMPET</Text>
-                <TextInput
-                  value={wName}
-                  onChangeText={setWName}
-                  accessibilityLabel="Nama dompet"
-                  placeholder="Contoh: BCA, GoPay, Tunai"
-                  placeholderTextColor={palette.textMuted}
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
-
-                <View style={styles.fieldRowBetween}>
-                  <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>SALDO AWAL</Text>
-                  <Text style={[styles.previewAmt, { color: palette.gold }]}>
-                    = {formatRupiah(parsedInitialBalance)}
-                  </Text>
-                </View>
-                <View style={styles.signRow}>
-                  <PixelChip
-                    palette={palette}
-                    label={wInitialNegative ? '− Minus' : '+ Positif'}
-                    active={wInitialNegative}
-                    activeColor={palette.expense}
-                    activeTextColor={palette.onExpense}
-                    onPress={() => setWInitialNegative((prev) => !prev)}
-                  />
-                  <TextInput
-                    value={wInitialAbsText}
-                    onChangeText={setWInitialAbsText}
-                    accessibilityLabel="Nominal saldo awal dompet"
-                    keyboardType="number-pad"
-                    style={[
-                      styles.input,
-                      { flex: 1, backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                    ]}
-                  />
-                </View>
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>IKON</Text>
-                <View style={styles.inlineRow}>
-                  {WALLET_ICON_OPTIONS.map((ic) => (
-                    <Pressable
-                      key={ic}
-                      onPress={() => setWIcon(ic)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: wIcon === ic }}
-                      accessibilityLabel={`Pilih ikon ${ic}`}
-                      style={[
-                        styles.iconChoice,
-                        {
-                          backgroundColor: wIcon === ic ? palette.gold : palette.inset,
-                          borderColor: wIcon === ic ? palette.borderStrong : palette.border,
-                        },
-                      ]}
-                    >
-                      <PixelIcon name={ic} size={18} color={wIcon === ic ? palette.textOnAccent : palette.text} />
-                    </Pressable>
-                  ))}
-                </View>
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>WARNA</Text>
-                <View style={styles.inlineRow}>
-                  {SWATCH_COLORS.map((hex) => (
-                    <Pressable
-                      key={hex}
-                      onPress={() => setWColor(hex)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: wColor === hex }}
-                      accessibilityLabel={`Pilih warna ${SWATCH_COLOR_LABELS[hex] ?? hex}`}
-                      style={[
-                        styles.swatch,
-                        {
-                          backgroundColor: resolveSwatchColor(hex, palette.mode),
-                          borderColor: wColor === hex ? palette.borderStrong : palette.border,
-                          borderWidth: wColor === hex ? 3 : 2,
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
-
-                <View style={styles.dialogActions}>
-                  <PixelButton
-                    palette={palette}
-                    label="BATAL"
-                    compact
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setWalletFormOpen(false);
-                    }}
-                    style={{ flex: 1 }}
-                  />
-                  <PixelButton
-                    palette={palette}
-                    label="SIMPAN"
-                    icon="check"
-                    compact
-                    backgroundColor={palette.income}
-                    borderColor={palette.incomeBorder}
-                    textColor={palette.onIncome}
-                    onPress={saveWallet}
-                    style={{ flex: 1 }}
-                  />
-                </View>
-              </PixelBox>
-            </ScrollView>
-          </View>
-        ) : null}
-
-        {/* In-Modal Overlay for Category Add/Edit */}
-        {catFormOpen ? (
-          <View
-            accessibilityViewIsModal
-            style={[
-              styles.overlayBackdrop,
-              {
-                backgroundColor: palette.scrim,
-                paddingBottom: keyboardHeight > 0 ? keyboardHeight + 12 : Math.max(16, insets.bottom + 12),
-              },
-            ]}
-          >
-            <ScrollView
-              contentContainerStyle={styles.overlayScroll}
-              keyboardShouldPersistTaps="handled"
-              bounces={false}
-            >
-              <PixelBox palette={palette} borderColor={palette.gold} contentStyle={styles.dialogBody}>
-                <Text style={[styles.sectionTitle, { color: palette.gold }]}>
-                  {editingCat ? 'EDIT KATEGORI' : 'TAMBAH KATEGORI'}
-                </Text>
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>NAMA KATEGORI</Text>
-                <TextInput
-                  value={cName}
-                  onChangeText={setCName}
-                  accessibilityLabel="Nama kategori"
-                  placeholder="Contoh: Kopi, Bensin, Freelance"
-                  placeholderTextColor={palette.textMuted}
-                  style={[
-                    styles.input,
-                    { backgroundColor: palette.inset, borderColor: palette.border, color: palette.text },
-                  ]}
-                />
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>IKON</Text>
-                <View style={styles.inlineRow}>
-                  {CATEGORY_ICON_OPTIONS.map((ic) => (
-                    <Pressable
-                      key={ic}
-                      onPress={() => setCIcon(ic)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: cIcon === ic }}
-                      accessibilityLabel={`Pilih ikon ${ic}`}
-                      style={[
-                        styles.iconChoice,
-                        {
-                          backgroundColor: cIcon === ic ? palette.gold : palette.inset,
-                          borderColor: cIcon === ic ? palette.borderStrong : palette.border,
-                        },
-                      ]}
-                    >
-                      <PixelIcon name={ic} size={18} color={cIcon === ic ? palette.textOnAccent : palette.text} />
-                    </Pressable>
-                  ))}
-                </View>
-
-                <Text style={[styles.fieldLabel, { color: palette.textMuted }]}>WARNA</Text>
-                <View style={styles.inlineRow}>
-                  {SWATCH_COLORS.map((hex) => (
-                    <Pressable
-                      key={hex}
-                      onPress={() => setCColor(hex)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: cColor === hex }}
-                      accessibilityLabel={`Pilih warna ${SWATCH_COLOR_LABELS[hex] ?? hex}`}
-                      style={[
-                        styles.swatch,
-                        {
-                          backgroundColor: resolveSwatchColor(hex, palette.mode),
-                          borderColor: cColor === hex ? palette.borderStrong : palette.border,
-                          borderWidth: cColor === hex ? 3 : 2,
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
-
-                <View style={styles.dialogActions}>
-                  <PixelButton
-                    palette={palette}
-                    label="BATAL"
-                    compact
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setCatFormOpen(false);
-                    }}
-                    style={{ flex: 1 }}
-                  />
-                  <PixelButton
-                    palette={palette}
-                    label="SIMPAN"
-                    icon="check"
-                    compact
-                    backgroundColor={palette.income}
-                    borderColor={palette.incomeBorder}
-                    textColor={palette.onIncome}
-                    onPress={saveCategory}
-                    style={{ flex: 1 }}
-                  />
-                </View>
-              </PixelBox>
-            </ScrollView>
-          </View>
-        ) : null}
+      <CategoryFormOverlay
+        visible={catFormOpen}
+        editingCategory={editingCat}
+        categoryType={catTab}
+        palette={palette}
+        paddingBottom={overlayBottomPad}
+        onCancel={() => setCatFormOpen(false)}
+        onSave={handleSaveCategory}
+      />
     </View>
   );
 }
@@ -1111,68 +828,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  fieldRowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 4,
-  },
   fieldLabel: {
     fontFamily: FONTS.bodyBold,
     fontSize: 11,
     letterSpacing: 0.5,
     marginTop: 4,
-  },
-  previewAmt: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  signRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  input: {
-    borderWidth: 2,
-    minHeight: 48,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    fontFamily: FONTS.body,
-    fontSize: 14,
-  },
-  overlayBackdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    paddingHorizontal: 16,
-    paddingTop: 20,
-    zIndex: 40,
-  },
-  overlayScroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
-  dialogBody: {
-    padding: 14,
-    gap: 8,
-  },
-  iconChoice: {
-    width: 48,
-    height: 48,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  swatch: {
-    width: 42,
-    height: 42,
-  },
-  dialogActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
   },
 });

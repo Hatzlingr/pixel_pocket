@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatTimeOnly, getLocalDayKey, parseLocalDateInput } from '../domain/dateFormat';
 import { PixelPalette } from '../theme/palettes';
@@ -27,16 +27,8 @@ export function DateTimePickerField({
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2).getTime(),
   );
 
-  const [dateText, setDateText] = useState(currentDayKey);
-  const [timeText, setTimeText] = useState(currentTimeStr);
-
-  useEffect(() => {
-    setDateText(currentDayKey);
-  }, [currentDayKey]);
-
-  useEffect(() => {
-    setTimeText(currentTimeStr);
-  }, [currentTimeStr]);
+  const [dateDraft, setDateDraft] = useState<string | null>(null);
+  const [timeDraft, setTimeDraft] = useState<string | null>(null);
 
   const applyDayOffset = (daysAgo: number) => {
     const base = new Date(valueMs);
@@ -49,17 +41,18 @@ export function DateTimePickerField({
       0,
       0,
     );
+    setDateDraft(null);
     onChangeMs(target.getTime());
   };
 
   const handleDateChange = (text: string) => {
-    setDateText(text);
+    setDateDraft(text);
     const parsed = parseLocalDateInput(text, valueMs);
     if (parsed !== null) onChangeMs(parsed);
   };
 
   const handleTimeChange = (text: string) => {
-    setTimeText(text);
+    setTimeDraft(text);
     const m = /^(\d{2}):(\d{2})$/.exec(text.trim());
     if (!m) return;
     const hh = Number(m[1]);
@@ -97,9 +90,9 @@ export function DateTimePickerField({
 
       <View style={styles.pickerRow}>
         <TextInput
-          value={dateText}
+          value={dateDraft ?? currentDayKey}
           onChangeText={handleDateChange}
-          onBlur={() => setDateText(currentDayKey)}
+          onBlur={() => setDateDraft(null)}
           accessibilityLabel="Tanggal transaksi"
           placeholder="YYYY-MM-DD"
           placeholderTextColor={palette.textMuted}
@@ -109,9 +102,9 @@ export function DateTimePickerField({
           ]}
         />
         <TextInput
-          value={timeText}
+          value={timeDraft ?? currentTimeStr}
           onChangeText={handleTimeChange}
-          onBlur={() => setTimeText(currentTimeStr)}
+          onBlur={() => setTimeDraft(null)}
           accessibilityLabel="Jam transaksi"
           placeholder="HH:MM"
           placeholderTextColor={palette.textMuted}
