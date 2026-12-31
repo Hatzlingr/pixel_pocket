@@ -9,10 +9,8 @@
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-FFD166?style=flat-square&labelColor=221C35" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Expo-SDK%2058-63B3ED?style=flat-square&labelColor=221C35" alt="Expo SDK 58" />
-    <img src="https://img.shields.io/badge/React%20Native-0.88-4CC97A?style=flat-square&labelColor=221C35" alt="React Native 0.88" />
-    <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&labelColor=221C35" alt="TypeScript 6.0" />
-    <img src="https://img.shields.io/badge/Offline-100%25%20Local-E6485A?style=flat-square&labelColor=221C35" alt="100% Offline" />
+    <img src="https://img.shields.io/badge/Expo-React%20Native-63B3ED?style=flat-square&labelColor=221C35" alt="Expo and React Native" />
+    <img src="https://img.shields.io/badge/Offline-100%25%20Local-4CC97A?style=flat-square&labelColor=221C35" alt="100% Offline" />
   </p>
 
   <p>
@@ -40,7 +38,7 @@ Pixel Pocket opens straight to a numpad. You type the amount, tap a category, an
 | Transfers mixed into spending totals | Transfers keep spending totals clean; optional admin fees are tracked separately |
 | Floating-point rounding issues | Exact integer accounting (`IDR`) |
 
-> **Note on language and currency:** The current in-app interface is written in Indonesian (`CATAT`, `RIWAYAT`, `RINGKASAN`) and formats amounts in Indonesian Rupiah (`IDR`).
+> **Note on language and currency:** The current in-app interface is in Indonesian (`CATAT`, `RIWAYAT`, `RINGKASAN`) and formats amounts in Indonesian Rupiah (`IDR`).
 
 ---
 
@@ -74,10 +72,9 @@ Pixel Pocket opens straight to a numpad. You type the amount, tap a category, an
 ## Privacy and data safety
 
 - **100% offline runtime.** No analytics, telemetry, ads, or remote API requests.
-- **Local SQLite database** running in WAL mode with foreign key constraints enabled.
-- **Android Auto Backup disabled** (`android.allowBackup: false`), so your unencrypted financial database is not silently uploaded to cloud backups.
-- **Minimal Android permissions.** Legacy `READ_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE` permissions are explicitly blocked.
-- **Validated JSON backup & restore.** Restoring checks schema version, foreign keys, active wallet/category counts, and hex color format before running an atomic SQLite transaction (full rollback on failure). Imported cache copies are deleted right after reading.
+- **Local SQLite storage** running in WAL mode with foreign key constraints enabled.
+- **Hardened Android defaults.** `android.allowBackup` is set to `false` so unencrypted financial data is not uploaded to cloud backups, and legacy external storage permissions are blocked.
+- **Validated JSON backup & restore.** Restoring validates schema version, foreign keys, active wallet/category counts, and color values before running an atomic SQLite transaction (full rollback on failure), then deletes the temporary cache file.
 - **Spreadsheet-safe CSV export.** Generates RFC 4180 CSV for Excel and Google Sheets with leading formula characters neutralized.
 
 ---
@@ -85,7 +82,7 @@ Pixel Pocket opens straight to a numpad. You type the amount, tap a category, an
 ## Getting started
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) 20+ (Node 24+ is recommended because the SQLite repository integration tests use Node's built-in `node:sqlite` module)
+- [Node.js](https://nodejs.org/) 20+ (Node 24+ recommended for SQLite integration tests via `node:sqlite`)
 - An Android device with **Expo Go**, or a local Android/iOS environment
 
 ### Run locally
@@ -98,26 +95,27 @@ cd pixel_pocket
 # 2. Install dependencies
 npm install
 
-# 3. Verify TypeScript types and run all tests (domain + SQLite integration)
+# 3. Run typecheck and tests (domain + SQLite integration)
 npm run typecheck
 npm test
 
-# 4. Start the Expo dev server
+# 4. Start the Expo dev server (or run `npm run web` for a browser preview)
 npx expo start
 ```
 
-### Quick preview options
+### Build an Android APK
 
-- **Browser preview:** Run `npm run web` to inspect the layout in a phone-sized frame backed by `localStorage`.
-- **Android phone over USB:** Run `adb reverse tcp:8081 tcp:8081` and `npx expo start --localhost`, then open `exp://127.0.0.1:8081` in Expo Go.
-- **Standalone Android APK:** Build an installable preview APK via EAS Build:
-  ```bash
-  npx eas-cli@latest build -p android --profile preview
-  ```
+```bash
+npx eas-cli@latest build -p android --profile preview
+```
+
+If you fork this repository, remove `extra.eas.projectId` in `app.json` and run `npx eas-cli@latest init` to link your own Expo account before building.
 
 ---
 
 ## Project structure
+
+Built with Expo SDK 58, React Native 0.88, TypeScript 6, `expo-sqlite`, `react-native-svg`, and Jest.
 
 ```text
 src/
@@ -131,25 +129,13 @@ src/
 └── services/    # Local haptics/8-bit audio feedback and offline file import/export
 ```
 
-### Tech stack
-
-| Layer | Technology |
-| --- | --- |
-| Framework | Expo SDK 58, React Native 0.88, React 19 |
-| Language | TypeScript 6 |
-| Local storage | `expo-sqlite` (native), `localStorage` adapter (web preview) |
-| Testing | Jest + `ts-jest` + Node built-in `node:sqlite` |
-| Graphics & fonts | `react-native-svg`, bundled Google Fonts (`Silkscreen`, `VT323`, `Plus Jakarta Sans`) |
-
-Design and implementation notes live in [docs/superpowers/specs/2026-12-30-moneyapp-design.md](docs/superpowers/specs/2026-12-30-moneyapp-design.md).
-
 ---
 
 ## Contributing
 
-Bug reports, test coverage, and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Every contribution should keep the app offline-first, ad-free, and passing both `npm run typecheck` and `npm test`.
+Bug reports, test coverage, and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
 
-## Transparency
+## Notes
 
 The maintainer directed product design, UX choices, accounting rules, and on-device Android testing while using AI coding tools to write and refactor the codebase.
 

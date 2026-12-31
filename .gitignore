@@ -40,5 +40,7 @@ yarn-error.*
 /ios
 /android
 
-# local brainstorming mockups
+# local agent config & draft docs
+AGENTS.md
 .superpowers/
+docs/superpowers/
