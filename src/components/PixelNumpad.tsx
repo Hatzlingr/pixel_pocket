@@ -59,7 +59,10 @@ export const PixelNumpad = React.memo(function PixelNumpad({
                           minHeight: keyHeight,
                           backgroundColor: isAlt ? palette.keyAltBg : palette.keyBg,
                           borderColor: palette.border,
-                          transform: pressed ? [{ translateX: 2 }, { translateY: 2 }] : undefined,
+                          transform: [
+                            { translateX: pressed ? 2 : 0 },
+                            { translateY: pressed ? 2 : 0 },
+                          ],
                         },
                       ]}
                     >

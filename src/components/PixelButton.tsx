@@ -71,7 +71,10 @@ export function PixelButton({
                 minHeight: compact ? 46 : 48,
                 backgroundColor: bg,
                 borderColor: border,
-                transform: pressed && !disabled ? [{ translateX: offset - 1 }, { translateY: offset - 1 }] : undefined,
+                transform: [
+                  { translateX: pressed && !disabled ? offset - 1 : 0 },
+                  { translateY: pressed && !disabled ? offset - 1 : 0 },
+                ],
               },
             ]}
           >
